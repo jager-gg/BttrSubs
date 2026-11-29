@@ -77,6 +77,12 @@ function fromVtt(text: string): Line[] {
   return lines;
 }
 
+/** A subtitle's lines with their words, in the order written: an ASS or SSA script's dialogue, or an SRT or VTT's cues. */
+export function textLines(text: string, ext: string): Line[] {
+  const kind = ext.toLowerCase().replace(/^\.?/, ".");
+  return kind === ".ass" || kind === ".ssa" ? fromAss(text) : fromVtt(text);
+}
+
 /** The subtitle as SRT; text that already is SRT is returned as it is. */
 export function toSrt(text: string, ext: string): string {
   const kind = ext.toLowerCase();

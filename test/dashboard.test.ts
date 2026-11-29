@@ -241,6 +241,15 @@ describe("settings", () => {
     expect(apiCallsIn({ "api.animetosho": 55, "api.animetosho.waitMs": 165_380, "api.animetosho.answerMs": 101_208, "api.subsource": 53, "api.subsource.fail": 2, "api.aiostreams": 29, "api.aiostreams.forViewer": 29, "api.aiostreams.jellyfin": 3, "api.opensubtitles.own": 11, "api.anidb": 4, "api.anidb.heldBack": 1, "api.anidb.stopped": 1, lists: 29 })).toBe(55 + 53 + 29 + 3 + 11 + 4);
   });
 
+  it("count OpenSubtitles' calls through this server's own key in the Sources table", async () => {
+    const callsNow = async () => (await dataOf()).sources.find((x) => x.id === "opensubtitles")!.calls;
+    const before = await callsNow();
+    stats.count("api.opensubtitles.own");
+    stats.count("api.opensubtitles.own");
+    stats.count("api.opensubtitles");
+    expect(await callsNow()).toBe(before + 3);
+  });
+
   it("show the .env-only settings as set or not, never their values", async () => {
     const data = await dataOf();
     expect(data.envOnly).toEqual([
@@ -762,6 +771,8 @@ describe("clearing errors and activity", () => {
     expect((await change("/dashboard/errors/clear", {})).status).toBe(200);
     data = await dataOf();
     expect(data.errors).toEqual([]);
+    // Listed apart as cleared, for the rest of its week.
+    expect(data.clearedErrors.some((e) => e.message === "HTTP 503 from upstream")).toBe(true);
     expect(data.keys.some((k) => k.refused > 0 || k.lastRefusedAt > 0)).toBe(false);
     expect(data.days[0].errors).toBe(0);
     expect(data.sources.find((x) => x.id === "subsource")?.failures).toBe(0);
@@ -776,6 +787,7 @@ describe("clearing errors and activity", () => {
     expect((await fetch(`${base}/dashboard/errors/clear?undo=1`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin", "X-Forwarded-For": nextIp() }, body: new URLSearchParams({ csrf: await csrfOf() }) })).status).toBe(303);
     data = await dataOf();
     expect(data.errors.some((e) => e.message === "HTTP 503 from upstream")).toBe(true);
+    expect(data.clearedErrors.some((e) => e.message === "HTTP 503 from upstream")).toBe(false);
     expect(data.days[0].errors).toBeGreaterThan(0);
   });
 

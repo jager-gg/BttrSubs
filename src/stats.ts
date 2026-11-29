@@ -1097,6 +1097,8 @@ export interface StatsView {
   /** Newest first, today included. */
   days: Day[];
   errors: ErrorNote[];
+  /** The kept notes from before a clear: counted nowhere, listed apart as cleared, and back in `errors` after Undo. */
+  clearedErrors: ErrorNote[];
   /** When the recent errors were last cleared; 0 for never. The days are already counted from then. */
   errorsClearedAt: number;
   /** When the activity log was last cleared, and whether that can be undone. */
@@ -1233,8 +1235,9 @@ export async function statsView(version: string, days = 14): Promise<StatsView> 
     })),
     paused: pausedLinks(),
     deleted: deletedLinks(),
-    // The notes from before a clear stay stored (Undo brings them back), but aren't shown.
+    // The notes from before a clear stay stored (Undo brings them back): listed apart, counted nowhere.
     errors: errors.filter((e) => e.at >= errorCutoff(e.link)).map(marked).map((e) => (e.req && inLog.has(e.req) ? { ...e, inLog: true } : e)),
+    clearedErrors: errors.filter((e) => e.at < errorCutoff(e.link)).map(marked),
     errorsClearedAt
   };
 }

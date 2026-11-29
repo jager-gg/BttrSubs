@@ -42,7 +42,7 @@ import { tierName, type QualityTier } from "./quality.js";
 import { ADDON_ID, type RankedSubtitle, type SeasonMap, type StremioSubtitleRequest, type SubSourceSubtitle } from "./types.js";
 import { isWatched, watching } from "./turns.js";
 import { noteViewer, viewerAddress } from "./viewers.js";
-import { readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
+import { readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
 import { type ActivityDetail, listedRelease, clearActivity, clearErrors, clearLinkActivity, clearLinkErrors, undoClearActivity, undoClearErrors, undoClearLinkActivity, undoClearLinkErrors, count, downloadsToday, noteActivity, noteError, noteLinkKeys, noteLinkLabel, requestContext, scrub, setLinkLabel, statsView } from "./stats.js";
 import { serveUi, SOURCE_ICONS, webManifest } from "./ui.js";
 import { diagnosticsText } from "./diagnostics.js";
@@ -247,14 +247,15 @@ const SYNC_SLOW_MS = 2500;
  * from. A player keeps the list it got for the whole play, so the label says only what holds for all of
  * it. synced: true once the track is known to be timed to the playing file; "pending" while that isn't
  * known yet (its sync is still running when the list goes out, or starts with the download), labelled
- * "Auto sync", since "Synced" would claim what a download may not bear out; false when it is known not
- * to sync, or no file is playing. audio: "synced" when the track was timed by speech in the audio;
+ * "Auto sync", since "Synced" would claim what a download may not bear out; "unsynced" when it is known
+ * not to sync to the playing file, so it is sent as it came, labelled "Not synced"; false when no file
+ * is playing, so nothing was timed. audio: "synced" when the track was timed by speech in the audio;
  * "trying" when the file has no subtitle track and the audio sync is still running, labelled by the
  * method ("Audio sync") rather than a state that would look stuck. signs: signs & songs found for the
  * playing file, sent with this track.
  */
-export function trackLabel(code: string | undefined, synced: boolean | "pending", audio?: "synced" | "trying", cc = false, signs = false): string {
-  const how = !synced ? undefined : audio === "synced" ? "Synced by audio" : audio === "trying" ? "Audio sync" : synced === "pending" ? "Auto sync" : "Synced";
+export function trackLabel(code: string | undefined, synced: boolean | "pending" | "unsynced", audio?: "synced" | "trying", cc = false, signs = false): string {
+  const how = !synced ? undefined : synced === "unsynced" ? "Not synced" : audio === "synced" ? "Synced by audio" : audio === "trying" ? "Audio sync" : synced === "pending" ? "Auto sync" : "Synced";
   // The player shows the language beside the label, so the label doesn't repeat "English".
   return [code ? undefined : cc ? "CC" : "Dub", how, signs ? "Signs" : undefined, "BttrSubs"].filter(Boolean).join(" · ");
 }
@@ -414,7 +415,7 @@ function describeTiming(synced: SyncResult): string {
   if (synced.anchors.length === 0) return "no timing found";
   if (synced.asCame) return "as it came: on the voices, where the file's own track isn't";
   const offsets = synced.anchors.map((a) => a.offset).sort((a, b) => a - b);
-  const method = synced.byLines ? "line by line" : synced.bySpeech ? "by speech" : synced.byStarts ? "by line starts" : synced.byCover ? "by the moments its lines fill" : synced.factor ? `rate x${synced.factor.toFixed(4)}` : "shift";
+  const method = synced.byLines ? "line by line" : synced.byWords ? "by words" : synced.bySpeech ? "by speech" : synced.byStarts ? "by line starts" : synced.byCover ? "by the moments its lines fill" : synced.factor ? `rate x${synced.factor.toFixed(4)}` : "shift";
   const voiced = synced.reference === "voiced" ? ", by a subtitle on the voices, where the file's own track isn't" : synced.reference === "subtitle" ? ", by a subtitle that fits the file's own track, which this one doesn't" : "";
   const voices = voiced ? voiced : synced.voiceShift !== undefined ? `, voices ${synced.voiceShift >= 0 ? "+" : ""}${synced.voiceShift} ms` : synced.voicesPending ? ", voices pending" : synced.trackCheckPending ? ", track check pending" : "";
   // Several stretches: one middle shift would be the shift of none of them, or of one only.
@@ -1485,7 +1486,9 @@ function addonRoutes(): express.Router {
         return undefined;
       };
       let ahead: ReturnType<typeof fitting> | undefined;
-      if (fileHas === true && Date.now() < until() && (await listMayFetch(track.subtitle))) {
+      // A file with no subtitle track whose audio is heard already syncs as quickly from what is kept.
+      const quick = fileHas === true || (speechOnly && (await speechInHand(file)));
+      if (quick && Date.now() < until() && (await listMayFetch(track.subtitle))) {
         const own = syncOne(track.subtitle, track.season, track.episode, track.code).catch(() => undefined);
         if (track.alts.length && (await byListsEnd(unlessMisfit(own, key, until() - Date.now()))) === "misfit") ahead = fitting();
         await byListsEnd(own);
@@ -1713,7 +1716,7 @@ function addonRoutes(): express.Router {
         id: `bttrsub-${refOf(track.subtitle)}`,
         lang: sentLanguage(track),
         // Players and AIOStreams' and AIOMetadata's Jellyfin servers show label as the track's description.
-        label: trackLabel(track.code, confirmed(track) || audioOf.has(track.subtitle) ? true : synced(track) ? "pending" : false, audioOf.get(track.subtitle), isCc(track), signsFound && !track.code && (synced(track) || track.alts.length > 0)),
+        label: trackLabel(track.code, confirmed(track) || audioOf.has(track.subtitle) ? true : synced(track) ? "pending" : playing ? "unsynced" : false, audioOf.get(track.subtitle), isCc(track), signsFound && !track.code && (synced(track) || track.alts.length > 0)),
         url: downloadUrl(baseUrl, profile, track.subtitle, track.season, track.episode, synced(track) || track.alts.length ? playing : undefined, track.code, track.alts.map((alt) => ({ ref: refOf(alt), at: place(alt), pick: alt.pick })), asAss.has(track.subtitle), styleOf(track.code).up, styleOf(track.code).look, profile.keepAss)
       })),
       cacheMaxAge: keepFor,

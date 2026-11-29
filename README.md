@@ -154,7 +154,8 @@ Each track's name in the player says how it is timed:
 | Auto sync | Its timing wasn't finished when the list was sent. It is timed by the time it downloads, and says Synced from the next list on |
 | Synced by audio | Timed by the voices in the audio, for a file with no subtitles of its own |
 | Audio sync | That timing by the voices is still under way |
-| No timing word | It couldn't be timed to this file and is sent as it came |
+| Not synced | It couldn't be timed to this file and is sent as it came: it may be made for another cut, or be another episode's |
+| No timing word | No playing file was named, so nothing was timed |
 
 `Dub` marks captions of the English dub, `CC` marks official English captions standing in for them, and `Signs` means signs & songs are in the track.
 
@@ -236,7 +237,7 @@ The language is a two or three letter code, and English when left out. `.dub` ma
 - **Keys:** each SubSource, SubDL and Wyzie Subs key against its free plan. Keys show as short hashes, never in full.
 - **Activity:** every list and subtitle asked for in the last 7 days, with a find box (`/`). Open a row to see how a subtitle was timed and how well it fits the file.
 - **Configurations:** each one's languages, sources, AIOStreams, switches and week.
-- **Errors:** what failed in plain words, what to do about it, and whether the request still answered with the other sources.
+- **Errors:** what failed in plain words, what to do about it, and whether the request still answered with the other sources. Cleared errors stay listed apart for the rest of their week.
 - **Settings:** the settings marked Yes in the table above, the logs, and clearing the errors or the activity (with Undo).
 
 From **Configurations**, a configuration can be:

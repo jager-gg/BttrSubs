@@ -169,6 +169,7 @@ function methodOf(r: SyncResult | undefined): string {
   if (r.speechOnly) return "speech (no track)";
   if (r.bySpeech) return "speech";
   if (r.byLines) return "lines";
+  if (r.byWords) return "words";
   if (r.byStarts) return "starts";
   if (r.byCover) return "cover";
   if (r.factor && r.factor !== 1) return `rate x${r.factor.toFixed(4)}`;
@@ -180,8 +181,11 @@ interface Pair {
   id: string;
   file: string;
   subtitle: string;
-  /** The newest stored result for the pair: what the server did, at the SYNC_VERSION it ran. */
-  live?: { version?: number; method: string };
+  /**
+   * The newest stored result for the pair: what the server did, at the SYNC_VERSION it ran. `served`:
+   * the file it served, where the data has it; `asUploaded`: it served the subtitle as it came.
+   */
+  live?: { version?: number; method: string; served?: string; asUploaded?: boolean };
 }
 
 async function loadPairs(): Promise<Pair[]> {
@@ -201,7 +205,11 @@ async function loadPairs(): Promise<Pair[]> {
       if (cacheKey({ kind: "synced", subtitleId: stem.ref, season: stem.season, episode: stem.episode, filename: meta.filename, version: v }) === key) version = v;
     }
     const pair = pairs.get(id) ?? { id, file: meta.filename, subtitle: meta.source };
-    if (!pair.live || (version ?? 0) > (pair.live.version ?? 0)) pair.live = { ...(version ? { version } : {}), method: methodOf(meta) };
+    if (!pair.live || (version ?? 0) > (pair.live.version ?? 0)) {
+      const served = path.join(dataDir, "synced", path.basename(meta.file ?? ""));
+      const asUploaded = meta.anchors.length === 0 || Boolean(meta.asCame);
+      pair.live = { ...(version ? { version } : {}), method: methodOf(meta), ...(asUploaded ? { asUploaded } : existsSync(served) && meta.file ? { served } : {}) };
+    }
     pairs.set(id, pair);
   }
   return [...pairs.values()].sort((a, b) => a.id.localeCompare(b.id));
@@ -300,6 +308,8 @@ interface PairScore {
   captionLines: number;
   served: Precision;
   uploaded: Precision;
+  /** The lines served now against those the server served for the pair (live), where the data has them (movedFrom). */
+  againstLive?: { lines: number; moved: number; medianMs: number } | "lines differ";
   /**
    * Dub captions: the same against where the voices start, at the lead the sync places this subtitle
    * at (leadMs, voiceLeadFor in src/sync.ts), with the median signed gap of the lines within 1 s
@@ -316,6 +326,33 @@ interface PairScore {
 
 /** Held out (--holdout): the starts hidden from each file's reading, by file ref. */
 const hiddenLines = new Map<string, number[]>();
+
+/** A served line counts as moved from where the server served it when its start differs by more than this. */
+const MOVED_MS = 300;
+
+/**
+ * How the lines served now sit against the ones the server served for the same pair: how many moved
+ * past MOVED_MS and the median move. A sync change that moves lines nobody meant to move shows here,
+ * whatever the file's own track says (a track can be off its voices, and the score trusts it).
+ */
+function movedFrom(before: number[], after: number[]): PairScore["againstLive"] {
+  if (before.length !== after.length) return "lines differ";
+  const moves = after.map((start, i) => Math.abs(start - before[i])).sort((a, b) => a - b);
+  return { lines: moves.length, moved: moves.filter((m) => m > MOVED_MS).length, medianMs: moves.length ? moves[moves.length >> 1] : 0 };
+}
+
+/**
+ * Copies the lines a file keeps for other subtitles to be timed by (a subtitle on its voices, one its
+ * track timed), with the subtitles they are, so what is timed by them is checked as on the server.
+ */
+async function copyKeptLines(anchorsName: string): Promise<void> {
+  for (const kind of ["voiced", "fitting"]) {
+    const kept = await readJson<{ source?: string }>(path.join(dataDir, "anchors", `${anchorsName}.${kind}`));
+    if (!kept?.source || !existsSync(path.join(dataDir, "subtitles", kept.source))) continue;
+    await copyFile(path.join(dataDir, "anchors", `${anchorsName}.${kind}`), path.join(work, "anchors", `${anchorsName}.${kind}`));
+    await copyFile(path.join(dataDir, "subtitles", kept.source), path.join(work, "subtitles", kept.source));
+  }
+}
 
 /** Gaps kept in memory for the medians of the groups; not written out. */
 const gapsOf = new Map<string, { served: number[]; uploaded: number[]; speechServed?: number[]; speechUploaded?: number[]; speechServedSigned?: number[]; speechUploadedSigned?: number[] }>();
@@ -388,6 +425,8 @@ async function scorePair(pair: Prepared): Promise<{ score: PairScore; ms: number
   // The lines a subtitle is timed by (an ASS subtitle's spoken ones, see captionCues): signs and songs have no counterpart to meet.
   const uploadedStarts = sync.captionCues(decodeSubtitle(raw, passLang), ext).map((c) => c.start);
   const servedStarts = result && result.anchors.length > 0 ? sync.captionCues(decodeSubtitle(await readFile(result.file), passLang), ext).map((c) => c.start) : uploadedStarts;
+  const liveStarts = pair.live?.asUploaded ? uploadedStarts : pair.live?.served ? sync.captionCues(decodeSubtitle(await readFile(pair.live.served), passLang), ext).map((c) => c.start) : undefined;
+  const againstLive = liveStarts && !skipped ? movedFrom(liveStarts, servedStarts) : undefined;
   const ref = referenceOf(found);
   // Held out (--holdout): judged by the lines the sync never saw, each line against the nearest
   // served start. A file with no subtitle track has none, so it isn't judged then.
@@ -445,6 +484,7 @@ async function scorePair(pair: Prepared): Promise<{ score: PairScore; ms: number
     captionLines: uploadedStarts.length,
     served: precision(gaps.served),
     uploaded: precision(gaps.uploaded),
+    ...(againstLive ? { againstLive } : {}),
     ...(speech ? { speech } : {}),
     ...(speechUnread ? { speechUnread } : {}),
     ...(attempts.length ? { blocked: [...new Set(attempts)] } : {}),
@@ -786,7 +826,9 @@ async function runNegatives(jobs: CrossJob[], readings: Map<string, FileAnchors>
   const out: NegativeScore[] = [];
   try {
     for (const file of new Set(jobs.map((j) => j.file))) {
-      await writeFile(path.join(work, "anchors", `${cacheKey({ kind: "file-anchors", filename: file })}.json`), JSON.stringify(offline(readings.get(file)!).copy));
+      const name = cacheKey({ kind: "file-anchors", filename: file });
+      await writeFile(path.join(work, "anchors", `${name}.json`), JSON.stringify(offline(readings.get(file)!).copy));
+      await copyKeptLines(name);
     }
     for (const subtitle of new Set(jobs.map((j) => j.subtitle))) await copyFile(path.join(dataDir, "subtitles", subtitle), path.join(work, "subtitles", subtitle));
     for (const job of jobs) out.push(await negativeScore(job, readings.get(job.file)!));
@@ -942,6 +984,7 @@ async function main(): Promise<void> {
       const held = holdout ? hideLines(copy, holdout) : undefined;
       if (held) hiddenLines.set(file, held.hidden);
       await writeFile(path.join(work, "anchors", name), JSON.stringify(held ? held.kept : copy));
+      await copyKeptLines(name.replace(/\.json$/, ""));
     }
     for (const subtitle of new Set(pairs.map((p) => p.subtitle))) await copyFile(path.join(dataDir, "subtitles", subtitle), path.join(work, "subtitles", subtitle));
     for (const pair of prepared) {
@@ -968,6 +1011,16 @@ async function main(): Promise<void> {
   if (blocked.length) console.log(`WARNING: ${blocked.length} pairs still tried to read (refused): ${blocked.map((p) => `${p.id} [${p.blocked!.join(", ")}]`).join("; ")}`);
   if (skipped.length) console.log(`skipped ${skipped.length}: ${skipped.map((p) => p.id).join("; ")}`);
   console.log(`${differ.length} pairs end differently from the server's own result at sync version ${sync.SYNC_VERSION}`);
+  // Every pair served otherwise than the server last served it, at any sync version: each is a change
+  // a viewer sees on the next play, to be explained before it ships.
+  const share = (p: PairScore) => (p.againstLive === "lines differ" ? 1 : p.againstLive ? p.againstLive.moved / Math.max(1, p.againstLive.lines) : 0);
+  const moved = scores.filter((p) => share(p) > 0).sort((a, b) => share(b) - share(a));
+  const compared = scores.filter((p) => p.againstLive).length;
+  console.log(`${moved.length} of ${compared} pairs served differently from what the server last served (a line moved over ${MOVED_MS / 1000} s)${moved.length ? ", each a change to explain:" : ""}`);
+  for (const p of moved) {
+    const how = p.againstLive === "lines differ" ? "other lines" : `${p.againstLive!.moved} of ${p.againstLive!.lines} lines moved, median ${p.againstLive!.medianMs} ms`;
+    console.log(`  ${how} | ${p.id} | ${p.live!.method}${p.live!.version ? ` (version ${p.live!.version})` : ""} -> ${p.method}`);
+  }
   const slow = [...times].sort((a, b) => b.ms - a.ms);
   console.log(`slowest pair ${(slow[0].ms / 1000).toFixed(1)} s (${slow[0].id})${slow.some((t) => t.ms > 5000) ? `; WARNING: ${slow.filter((t) => t.ms > 5000).length} took over 5 s` : ""}`);
   if (holdout) console.log(`\nscore, held out: ${pc(headline.score)} of the hidden lines have a synced translation's line within 0.3 s (${pc(headline.score1s)} within 1 s), over ${headline.syncedTranslations} of ${headline.translations} translation pairs`);

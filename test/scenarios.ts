@@ -426,12 +426,7 @@ export const SCENARIOS: Scenario[] = [
     name: "recap-dub-windows",
     about: "English dub captions for a release without the 45 s recap, on a file read in windows",
     file: "windows",
-    today: {
-      synced: false,
-      floor: { "0.3": 0, "0.1": 0 },
-      // A known gap: when this is served synced, set synced: true and raise the floor.
-      gap: "Dub captions 45 s off on a file read in windows: five windows hold 59 lines, and dub lines start where the file's do only where a stretch of talk starts, so the line starts single out no shift (wideFit margin 0.02, under FAR_MIN_MARGIN) and the search isn't moved."
-    },
+    today: { synced: true, floor: { "0.3": 0.98, "0.1": 0.98 } },
     build: () => withRecap(true, { windows: true })
   },
   {

@@ -428,11 +428,11 @@ textarea.field { height: auto; min-height: 92px; padding: 10px 14px; resize: ver
 
 /* ---------- activity ---------- */
 .filters { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.filters .count { margin-left: auto; color: var(--smoke); font-size: 13.5px; }
-.log { display: grid; }
-.log-day { font: 800 22px/1 var(--display); text-transform: uppercase; letter-spacing: .03em; padding: 26px 0 10px; border-bottom: 1.5px solid var(--text); display: flex; justify-content: space-between; align-items: baseline; }
+/* Rows keep their own height: the fitted page height leaves room under a short page instead of stretching its rows. */
+.log { display: grid; align-content: start; }
+.log-day { font: 800 22px/1 var(--display); text-transform: uppercase; letter-spacing: .03em; padding: 16px 0 10px; border-bottom: 1.5px solid var(--text); display: flex; justify-content: space-between; align-items: baseline; }
 .log-day span { color: var(--smoke); font: 500 13px var(--sans); letter-spacing: 0; text-transform: none; }
-.log-row { position: relative; appearance: none; text-align: left; background: transparent; border: 0; cursor: pointer; display: grid; grid-template-columns: 52px minmax(0, 1fr) 120px minmax(0, 190px) 100px 64px; gap: 14px; align-items: center; min-height: 52px; padding: 8px 12px; margin: 0 -12px; width: calc(100% + 24px); border-radius: 10px; transition: background-color .2s; }
+.log-row { position: relative; appearance: none; text-align: left; background: transparent; border: 0; cursor: pointer; display: grid; grid-template-columns: 52px minmax(0, 1fr) 120px minmax(0, 190px) 100px 64px; gap: 14px; align-items: center; min-height: 48px; padding: 6px 12px; margin: 0 -12px; width: calc(100% + 24px); border-radius: 10px; transition: background-color .2s; }
 .log-row:hover { background: var(--wash); }
 .log-row::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 1px; background: var(--rule); }
 .log-row .t { color: var(--smoke); font-size: 13.5px; }
@@ -448,8 +448,10 @@ textarea.field { height: auto; min-height: 92px; padding: 10px 14px; resize: ver
 .log-cols span:last-child { text-align: right; }
 .log-cols + .log-day { padding-top: 6px; }
 .log-row .dbg { font-size: 11px; font-weight: 700; color: var(--smoke); border: 1px dashed var(--ash); border-radius: 6px; padding: 1px 6px; margin-left: 8px; vertical-align: 1px; }
-.pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 18px; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 8px; }
 .pager span { color: var(--smoke); font-size: 13.5px; }
+/* A one-page list shows only its count, in a pager as tall as one with buttons. */
+.pager.single { justify-content: center; min-height: 44px; }
 .empty { display: grid; grid-template-columns: 150px 1fr; gap: 24px; align-items: center; padding: 28px 0; }
 .empty .bubs-spot { width: 150px; }
 .empty h2 { font: 800 30px/1 var(--display); text-transform: uppercase; letter-spacing: .02em; }
@@ -499,11 +501,12 @@ textarea.field { height: auto; min-height: 92px; padding: 10px 14px; resize: ver
 .uses-row { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 13.5px; }
 .uses-row .lbl { color: var(--smoke); line-height: 28px; }
 .uses-row .vals { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; min-height: 28px; }
-.src-names { color: var(--smoke); }
 .uses-row .set-to { display: block; line-height: 1.55; padding-top: 3.5px; }
 .pending { color: var(--smoke); font-style: italic; font-size: 13.5px; }
-.src-strip { display: inline-flex; gap: 6px; }
-.src-strip img { width: 24px; height: 24px; border-radius: 7px; background: #fff; box-shadow: 0 0 0 1px var(--rule-strong); }
+/* A source: its logo and its name in one chip, as the languages are. */
+.src-chip { gap: 7px; padding-left: 4px; }
+.src-chip img { width: 20px; height: 20px; background: #fff; box-shadow: 0 0 0 1px var(--rule-strong); }
+.src-chip .ic { width: 16px; height: 16px; margin-left: 2px; }
 .config-side { display: grid; gap: 18px; align-content: start; }
 .figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
 .figs div { display: grid; gap: 4px; }
@@ -513,6 +516,8 @@ textarea.field { height: auto; min-height: 92px; padding: 10px 14px; resize: ver
 .mini::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1.5px; margin-top: -.75px; background: var(--rule-strong); }
 .mini .cue { position: absolute; top: 50%; transform: translate(-50%, -50%) scale(.85); }
 .mini-cap { display: flex; justify-content: space-between; color: var(--smoke); font-size: 12px; }
+/* A day without requests says so in words, instead of drawing an empty track. */
+.mini-none { color: var(--smoke); font-size: 13px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; grid-column: 1 / -1; align-items: center; }
 .actions .push { margin-left: auto; }
 .inline-form { grid-column: 1 / -1; display: grid; gap: 10px; padding: 18px; border-radius: 16px; background: var(--sunk); animation: vt-in .4s var(--ease) both; }
@@ -552,6 +557,13 @@ textarea.field { height: auto; min-height: 92px; padding: 10px 14px; resize: ver
 .err .when .err-times b { font: 650 13px var(--sans); color: var(--text); }
 @media (min-width: 861px) { .err-tools .err-scope { margin-left: auto; } }
 .err .dbg { font-size: 11px; font-weight: 700; color: var(--smoke); border: 1px dashed var(--ash); border-radius: 6px; padding: 1px 6px; margin-left: 8px; vertical-align: 2px; }
+/* Cleared errors: listed apart, closed, and quieter (a hollow dot, muted titles), since they count nowhere. */
+.cleared-errors { margin-top: 28px; }
+.cleared-errors > .err-scope { margin: 2px 0 12px; }
+.cleared-errors > .err-scope + .err { border-top: 1.5px solid var(--text); }
+.err.is-cleared .err-dot { background: var(--paper); box-shadow: 0 0 0 3px var(--paper), inset 0 0 0 2px var(--smoke); }
+.err.is-cleared .err-title, .err.is-cleared .when b { color: var(--smoke); }
+.count-tag { color: var(--smoke); font-weight: 600; font-size: 13.5px; }
 .err.is-test .err-title { color: var(--smoke); }
 
 /* ---------- settings ---------- */
@@ -656,7 +668,15 @@ textarea.field { height: auto; min-height: 92px; padding: 10px 14px; resize: ver
   .side .new-link span:last-child { display: none; }
   .new-link { min-width: 44px; justify-content: center; }
   .side .side-link { width: 44px; margin: 0; padding: 0; justify-content: center; }
-  .kbd-hint { display: none; }
+  /* Shortcuts need a keyboard; What's new stays, the way back to the notes once their card is dismissed. */
+  .kbd-hint:not(#show-notes) { display: none; }
+  #show-notes { min-height: 44px; }
+  .notes-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
+  .notes-dialog .notes-head { padding: 18px 18px 14px; }
+  .notes-dialog .notes-head h2 { font-size: 26px; }
+  .notes-body { padding: 4px 18px 8px; }
+  .notes-foot { padding: 12px 18px calc(14px + env(safe-area-inset-bottom)); }
+  .notes-foot .btn { flex: 1 1 100%; height: 48px; }
   .info-btn { width: 44px; height: 44px; margin: -6px 0; }
   .info-link { min-height: 44px; margin: -10px 0; }
   .search { flex: 1 1 100%; max-width: none; }
@@ -734,18 +754,17 @@ textarea.field { height: auto; min-height: 92px; padding: 10px 14px; resize: ver
   .meter-top .of { font-size: 12px; }
   .meter .note { font-size: 11.5px; line-height: 1.35; }
   .key { padding: 18px 0; gap: 14px; }
-  .log-row { grid-template-columns: 46px minmax(0, 1fr) auto; gap: 3px 12px; padding: 10px; }
+  .log-row { grid-template-columns: 46px minmax(0, 1fr) auto; gap: 3px 12px; padding: 8px 10px; }
+  .log-day { padding-top: 10px; }
   .log-row .what { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
   .log-row .sub { font-size: 13px; }
   .log-row .sub .kind { gap: 6px; font-size: 13px; }
   .log-row .res, .log-row .who { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-  /* Filters in three short rows: search; kind; configuration beside test plays. */
-  .filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; }
-  .filters .search, .filters .seg, .filters .count { grid-column: 1 / -1; }
+  /* Filters one under another, each the full width: search, kind, configuration, test plays. */
+  .filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .filters .seg { display: flex; }
   .filters .seg button { flex: 1; }
   .filters .select { width: 100%; }
-  .filters .count { margin-left: 0; }
   .set { grid-template-columns: 1fr; }
   .empty { grid-template-columns: 96px 1fr; gap: 16px; }
   .empty .bubs-spot { width: 96px; }
@@ -802,8 +821,6 @@ html.calm::view-transition-group(*), html.calm::view-transition-old(*), html.cal
 .meters-zero { align-self: start; margin: 0; padding-top: 4px; color: var(--smoke); font-size: 13px; line-height: 1.6; }
 /* Activity: the column names sit right under the first day's rule. */
 .log-day + .log-cols { padding-top: 10px; }
-/* Phones: the test-plays switch gets its own row, so its words are never cut beside the configuration picker. */
-@media (max-width: 860px) { .filters .switch-row { grid-column: 1 / -1; } }
 
 /* ---------- what's new and updates: cards above New configuration, above the dock on phones ---------- */
 .side-notes { display: grid; gap: 8px; }
@@ -818,13 +835,28 @@ html.calm::view-transition-group(*), html.calm::view-transition-old(*), html.cal
 .side-note-link { appearance: none; justify-self: start; display: inline-flex; align-items: center; gap: 2px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--side-text); font: inherit; font-weight: 650; text-decoration: underline; text-decoration-color: rgb(230 180 58 / .7); text-underline-offset: 3px; cursor: pointer; }
 .side-note-link .ic { width: 14px; height: 14px; }
 .notes-inline { display: none; }
+/* What's new: a label and the release as the title over a double rule, the changes in a body that scrolls on
+   its own, and a foot that stays: the release notes and Got it. */
+.notes-dialog { width: min(580px, calc(100vw - 32px)); max-height: min(86vh, 780px); padding: 0; overflow: hidden; }
+.notes-dialog[open] { display: flex; flex-direction: column; }
+.notes-dialog .notes-head { align-items: flex-start; margin: 0; padding: 22px 24px 16px; border-bottom: 3px double var(--text); }
+.notes-kicker { margin: 0 0 8px; font: 700 13px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--smoke); }
+.notes-dialog .notes-head h2 { font-size: 30px; line-height: 1.05; text-transform: none; }
+.notes-dialog .notes-head h2:focus { outline: none; }
+.notes-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 6px 24px 10px; }
 .notes-body p { margin: 0 0 10px; color: var(--smoke); line-height: 1.55; }
+.notes-body .notes-summary { margin: 14px 0 6px; font-size: 16px; line-height: 1.5; color: var(--text); }
 .notes-body code { font: 13px ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace; color: var(--text); background: var(--sunk); padding: 3px 7px; border-radius: 3px; overflow-wrap: anywhere; }
-.notes-body a .ic { width: 13px; height: 13px; display: inline-block; vertical-align: -1px; margin-left: 2px; }
-.notes-when { font-weight: 650; color: var(--text) !important; }
-.notes-list { margin: 0; padding: 0 0 0 18px; display: grid; gap: 8px; color: var(--smoke); line-height: 1.55; max-height: min(60vh, 520px); overflow: auto; }
-.notes-list b { color: var(--text); }
-.notes-foot { font-size: 12.5px; }
+.notes-items { list-style: none; margin: 0; padding: 0; }
+.notes-items li { padding: 14px 0; border-top: 1px solid var(--rule); }
+.notes-items li:first-child { border-top: 0; }
+.notes-items h3 { margin: 0 0 4px; font: 700 15.5px/1.35 var(--sans); color: var(--text); }
+.notes-items p { margin: 0; }
+.notes-items p b { color: var(--text); font-weight: 700; }
+.notes-small { font-size: 12.5px; }
+.notes-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; padding: 14px 24px 18px; border-top: 1px solid var(--rule-strong); }
+.notes-foot .info-link .ic { width: 13px; height: 13px; }
+.notes-foot .btn { min-width: 120px; margin-left: auto; }
 /* Phones: the cards float above the dock, where the home-screen prompt sits, so Overview never moves when
    one comes or goes; they wait while that prompt or a toast has the spot. */
 @media (max-width: 860px) {

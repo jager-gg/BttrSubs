@@ -37,10 +37,27 @@ export async function writeFileWhole(file: string, data: string | Uint8Array): P
   const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     await writeFile(temp, data);
-    await rename(temp, file);
+    await renameOver(temp, file);
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {});
     throw error;
+  }
+}
+
+/**
+ * Renames temp over file. Windows refuses to replace a file another handle has open (EPERM, EACCES
+ * or EBUSY) until that handle closes, and a reader here holds a subtitle open for milliseconds, so
+ * there the rename is tried again for up to about a second. Elsewhere a rename replaces an open file.
+ */
+async function renameOver(temp: string, file: string): Promise<void> {
+  for (let wait = 10; ; wait *= 2) {
+    try {
+      return await rename(temp, file);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || wait > 640 || !(code === "EPERM" || code === "EACCES" || code === "EBUSY")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   }
 }
 

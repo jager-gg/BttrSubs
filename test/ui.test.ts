@@ -210,7 +210,16 @@ describe("what's new and updates", () => {
     expect(notes?.items.every((x) => !x.text.includes("**") && !x.text.includes("`"))).toBe(true);
     expect(updates.newestNotes("## [2.0.0]\n\nFirst.\n\n- **Faster,** by a lot: `x` and [docs](https://e.example).\n- Plain line.\n")).toEqual({
       heading: "2.0.0",
-      items: [{ title: "Faster", text: "by a lot: x and docs." }, { title: "", text: "Plain line." }]
+      summary: "First.",
+      items: [{ title: "Faster", text: "by a lot: x and docs." }, { title: "", text: "Plain line." }],
+      url: "https://github.com/jager-gg/BttrSubs/releases/tag/v2.0.0"
+    });
+    // A bold heading with a colon is a heading over a sentence of its own, written with a capital; bold words
+    // without one open the sentence. Changes since a release link the list of releases.
+    expect(updates.newestNotes("## [Unreleased]\n\n- **Faster:** timing takes half the time.\n- **A site that stops answering** no longer leaves an empty track.\n")).toEqual({
+      heading: "Unreleased",
+      items: [{ title: "Faster", text: "Timing takes half the time.", lead: true }, { title: "A site that stops answering", text: "no longer leaves an empty track." }],
+      url: "https://github.com/jager-gg/BttrSubs/releases"
     });
     expect(updates.newestNotes("# Changelog\n")).toBeUndefined();
   });

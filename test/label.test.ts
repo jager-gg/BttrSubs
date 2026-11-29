@@ -14,6 +14,10 @@ describe("track descriptions (AIOStreams' label)", async () => {
     expect(trackLabel("Arabic", false)).toBe("BttrSubs");
     expect(trackLabel(undefined, true, undefined, true)).toBe("CC · Synced · BttrSubs");
     expect(trackLabel(undefined, false, undefined, true)).toBe("CC · BttrSubs");
+    // Known not to sync to the playing file, so sent as it came: it says so. No file playing: nothing was timed.
+    expect(trackLabel("Arabic", "unsynced")).toBe("Not synced · BttrSubs");
+    expect(trackLabel(undefined, "unsynced")).toBe("Dub · Not synced · BttrSubs");
+    expect(trackLabel(undefined, "unsynced", undefined, true)).toBe("CC · Not synced · BttrSubs");
   });
 
   it("marks timing by speech in the audio apart", () => {

@@ -103,6 +103,25 @@ describe("timing by speech", () => {
     expect(sync.bySpeech(record, cues(shifted(translation, 800)))?.anchors.length).toBeGreaterThanOrEqual(8);
   });
 
+  it("times a subtitle further off than the usual search reaches, by one shift for the whole file", () => {
+    // Made for a release with 34 s more before its first line: every line 34 s late on this file.
+    const late = shifted(translation, 34_000);
+    const record = speechOnlyFile(ep.duration, voices, { more: true });
+    // The usual search reaches 20 s either way: nothing there.
+    expect(sync.bySpeech(record, cues(late))).toBeUndefined();
+    const timed = sync.bySpeech(record, cues(late), sync.SPEECH_LEAD_MS, true);
+    expect(timed?.far).toBeLessThan(-30_000);
+    const plan = sync.planShifts(timed!.anchors, cues(late), timed!.reference);
+    expect(within(late, plan, 300)).toBeGreaterThan(0.9);
+    expect(sync.judge(record, cues(late)).verdict).toBe("synced");
+    // Searched as far, another episode's lines still meet nothing clearly.
+    const other = shifted(unrelated(episode(5701, { like: ep }).lines), 34_000);
+    expect(sync.bySpeech(record, cues(other), sync.SPEECH_LEAD_MS, true)).toBeUndefined();
+    expect(sync.judge(record, cues(other)).verdict).toBe("unsynced");
+    // A subtitle within reach is timed by the usual search, not the wider one.
+    expect(sync.bySpeech(record, cues(shifted(translation, 800)), sync.SPEECH_LEAD_MS, true)?.far).toBeUndefined();
+  });
+
   it("needs the best shift to stand out by more than chance among few voices", () => {
     // A third of the voices heard, another episode's lines: before, a fit this thin passed on its
     // share alone (score 0.54, margin 0.15 over 13 voices).

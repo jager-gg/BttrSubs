@@ -241,6 +241,13 @@
   // The style being added: its place has a style already (Add replaces it, so the button says Save).
   const showIdOf = (typed) => (String(typed).match(/tt\d{5,10}/) ?? [""])[0];
   const placeTaken = (a) => st.styles.some((r) => r.scope === a.scope && (r.id ?? "") === (a.scope === "show" ? showIdOf(a.id) : "") && (r.lang ?? "") === (a.lang ?? ""));
+  // Add a style holds a look, a change to it or a height of its own that hasn't been added (or saved) yet.
+  const styleLeftOver = () => {
+    const a = st.addStyle;
+    const up = String(a.up ?? "").trim();
+    return Boolean(a.look) || Object.keys(a.changes ?? {}).length > 0 || (up !== "" && Number(up) !== usualFor(a.look));
+  };
+  const leftOverMark = () => JSON.stringify([st.addStyle.look, st.addStyle.changes, st.addStyle.up, st.addStyle.scope, st.addStyle.lang, st.addStyle.id]);
   const changedNote = (n) => (n ? `${n} changed` : "");
   // The changes to the chosen look: colours, font, size, outline, shadow, bold and a box, each starting at the look's own.
   const changesPanel = (a) => {
@@ -328,7 +335,7 @@
     sources: () => `${sourceCount()} ${sourceCount() === 1 ? "source" : "sources"}${addonCount() ? ", addons included" : ""}`,
     languages: () => { const l = langList().map(shownLang); return l.length ? andList(l.slice(0, 3)) + (l.length > 3 ? ` +${l.length - 3}` : "") : "None picked"; },
     filters: () => [st.flt.allowMachine ? "Machine translations allowed" : "No machine translations", HI[st.hi], st.flt.hideUnsynced ? "Synced only" : "", st.flt.skipEmbedded ? "" : "The file's languages listed too", perOf() > 1 ? `${perOf()} per language` : ""].filter(Boolean).join(" · "),
-    style: () => [st.flt.keepAss ? "Own styling kept" : "Plain text", st.flt.dropSounds ? "No sound descriptions" : "", st.flt.signs ? "Signs & songs" : "", st.flt.ownStyle ? "File's style" : "", st.styles.length ? `${st.styles.length} ${st.styles.length === 1 ? "style" : "styles"}` : ""].filter(Boolean).join(" · "),
+    style: () => [st.flt.keepAss ? "Own styling kept" : "Plain text", st.flt.dropSounds ? "No sound descriptions" : "", st.flt.signs ? "Signs & songs" : "", st.flt.ownStyle ? "File's style" : "", st.styles.length ? `${st.styles.length} ${st.styles.length === 1 ? "style" : "styles"}` : "", styleLeftOver() ? "a picked look isn't added" : ""].filter(Boolean).join(" · "),
     finish: () => (st.url ? (st.inPlace ? "Saved" : "Created") : missingStep() ? `Waits for ${STEPS.find(([id]) => id === missingStep())[1]}` : editing ? "Ready to save" : "Ready to create")
   };
   const stateOf = (id, i) => {
@@ -357,9 +364,9 @@
     `<div class="set"><div class="set-label">${lead}${marks ? `<span class="lbl-row"><label class="lbl" for="c-${name}">${label}</label>${marks}</span>` : `<label class="lbl" for="c-${name}">${label}</label>`}<p id="h-${name}">${help}</p></div><div class="set-control"><input class="field${type === "url" ? " mono" : ""}" id="c-${name}" data-field="${name}" type="${type}" placeholder="${esc(ph)}" value="${esc(val)}" spellcheck="false" autocomplete="off" aria-describedby="h-${name}"${extra}><p class="field-error" id="e-${name}" role="alert" hidden></p></div></div>`;
   // A key field: saved keys show as Saved (never the key), and can be dropped with Stop using.
   const RECOMMENDED = `<span class="tag rec">${icon("star")}Recommended</span>`;
-  // A warning: a mark that is a button, opening what it warns of.
-  const warning = (id, words) =>
-    `<span class="info-wrap"><button type="button" class="tag warn" data-warn aria-expanded="false" aria-controls="warn-${id}">${icon("alert")}Warning</button><span class="info-pop warn-pop" id="warn-${id}" role="note" hidden>${words}</span></span>`;
+  // A warning: a mark that is a button, named by what it warns of, opening the details.
+  const warning = (id, topic, words) =>
+    `<span class="info-wrap"><button type="button" class="tag warn" data-warn aria-expanded="false" aria-controls="warn-${id}">${icon("alert")}<span class="sr-only">Warning: </span>${topic}</button><span class="info-pop warn-pop" id="warn-${id}" role="note" hidden>${words}</span></span>`;
   // `marks` go beside the label, before Saved.
   const keyField = (k, label, ph, help, site, marks = "") => {
     const saved = S.saved[k];
@@ -519,12 +526,12 @@
       `<p class="cfg-aside"><button type="button" class="text-link" data-dialog>${icon("globe")}Which AIOStreams instances work?</button></p>`,
     sources: () =>
       group("Subtitle sites", "No key needed.") +
-      SOURCES.map(([k, n, h]) => sw(`src-${k}`, n, h, st.src[k], k === "opensubtitles" && !S.openSubtitlesKey ? warning("opensubtitles", "On this server OpenSubtitles marks AI translations but not machine ones. Some can be picked even with <b>Machine and AI translations</b> off.") : "", srcImg(k))).join("") +
+      SOURCES.map(([k, n, h]) => sw(`src-${k}`, n, h, st.src[k], k === "opensubtitles" && !S.openSubtitlesKey ? warning("opensubtitles", "Machine translations", "On this server OpenSubtitles marks AI translations but not machine ones. Some can be picked even with <b>Machine and AI translations</b> off.") : "", srcImg(k))).join("") +
       `<p class="field-error" id="e-sources" role="alert" hidden></p>` +
       group("Sites that need a free key", "Your keys stay encrypted inside your install URL.") +
       keyField("subsource", "SubSource API key", "sk_…", `A free key is at ${site("subsource.net/api")}.`, "SubSource", RECOMMENDED) +
       keyField("subdl", "SubDL API key", "Your SubDL key", `Often has dub caption packs. A free key is at ${site("subdl.com/panel/api")}.`, "SubDL", RECOMMENDED) +
-      keyField("wyzie", "Wyzie Subs key", "Your Wyzie key", `Asks several subtitle sites at once. A free key, 1,000 requests a day, is at ${site("sub.wyzie.io/redeem")}.`, "Wyzie Subs", warning("wyzie", "Wyzie Subs doesn't say which of its subtitles are machine translations. Some can be picked even with <b>Machine and AI translations</b> off.")) +
+      keyField("wyzie", "Wyzie Subs key", "Your Wyzie key", `Asks several subtitle sites at once. A free key, 1,000 requests a day, is at ${site("sub.wyzie.io/redeem")}.`, "Wyzie Subs", warning("wyzie", "Machine translations", "Wyzie Subs doesn't say which of its subtitles are machine translations. Some can be picked even with <b>Machine and AI translations</b> off.")) +
       group("Other subtitle addons", "Optional. Any Stremio subtitle addon is asked too, and what it finds is ranked and synced.") +
       ((C?.addons ?? []).length ? `<ul class="raised">${C.addons.map((a, i) => { const off = st.removeAddons.includes(i); return `<li${off ? ' class="removing"' : ""}><b>${esc(a.name)}</b><span class="mono">${esc(a.host)}</span><button type="button" class="text-link" data-unaddon="${i}" aria-label="${off ? "Keep" : "Remove"} ${esc(a.name)}">${icon(off ? "undo" : "trash")}${off ? "Keep" : "Remove"}</button></li>`; }).join("")}</ul>` : "") +
       `<div class="set"><div class="set-label"><label class="lbl" for="c-addons">${(C?.addons ?? []).length ? "Add more addons" : "Other addons' install URLs"}</label><p id="h-addons">Up to ${S.limits.addons} in all, one per line: each addon's install link, ending in manifest.json. Not AIOStreams itself, since it asks BttrSubs.</p></div><div class="set-control"><textarea class="field mono" id="c-addons" data-field="addons" rows="2" placeholder="https://…/manifest.json" spellcheck="false" aria-describedby="h-addons">${esc(st.addons)}</textarea><p class="field-error" id="e-addons" role="alert" hidden></p></div></div>`,
@@ -565,7 +572,7 @@
       return (
         field("name", "Configuration name", "e.g. Sara, Living room TV", "Optional. Shown on the dashboard instead of the configuration's id.", st.name, "", "text", ' maxlength="40"') +
         `<h2 class="cfg-group">Review</h2><div class="review">${STEPS.slice(0, 5).map(([id, label]) => `<div class="review-row"><span class="review-label">${label}</span><span class="review-value${problem(id) ? " missing" : ""}">${esc(summary[id]())}</span><button type="button" class="text-link" data-goto="${id}">Change<span class="sr-only"> ${label.toLowerCase()}</span></button></div>`).join("")}</div>` +
-        `<div class="create">${missing ? `<p class="blocked">${icon("alert")}<span>${editing ? "Saving" : "Create"} needs ${NEEDS[missing]} first.</span> <button type="button" class="text-link" data-goto="${missing}">Go to ${STEPS.find(([id]) => id === missing)[1]}</button></p>` : ""}<button type="button" class="btn primary big" id="create"${missing ? ' aria-disabled="true"' : ""}><span class="spin" aria-hidden="true"></span><span>${editing ? "Save configuration" : "Create configuration"}</span></button><p class="field-error" id="e-create" role="alert" hidden></p></div>`
+        (missing ? `<div class="create"><p class="blocked">${icon("alert")}<span>${editing ? "Saving" : "Create"} needs ${NEEDS[missing]} first.</span> <button type="button" class="text-link" data-goto="${missing}">Go to ${STEPS.find(([id]) => id === missing)[1]}</button></p></div>` : "")
       );
     }
   };
@@ -643,7 +650,8 @@
       `<div class="cfg-rows">${panels[id]()}</div>` +
       (next
         ? `<div class="step-nav"><button type="button" class="btn" data-back>${icon("back")}Back</button><span class="step-count">Step ${i + 1} of ${STEPS.length}</span><button type="button" class="btn primary" data-next><span class="spin" aria-hidden="true"></span><span>${toReview ? "Back to review" : `Next: ${next[1]}`}</span>${icon("chev")}</button></div><p class="field-error step-error" id="e-step" role="alert" hidden></p>`
-        : `<div class="step-nav"><button type="button" class="btn" data-back>${icon("back")}Back</button><span class="step-count">Step ${STEPS.length} of ${STEPS.length}</span><span></span></div>`)
+        : // The last step goes forward where every step before it does: Create (or Save) in the bar's Next place.
+          `<div class="step-nav"><button type="button" class="btn" data-back>${icon("back")}Back</button><span class="step-count">Step ${STEPS.length} of ${STEPS.length}</span><button type="button" class="btn primary" id="create"${missingStep() ? ' aria-disabled="true"' : ""}><span class="spin" aria-hidden="true"></span><span>${editing ? "Save configuration" : "Create configuration"}</span></button></div><p class="field-error step-error" id="e-create" role="alert" hidden></p>`)
     );
   }
 
@@ -727,6 +735,12 @@
     const i = STEPS.findIndex(([s]) => s === st.step);
     const local = problem(st.step);
     if (local) return showErrors({ [local[0]]: local[1] });
+    // A look picked or changed in Add a style but not added would be left behind without a word: the first Next
+    // says so; Next again goes on without it.
+    if (st.step === "style" && styleLeftOver() && st.leftOverSaid !== leftOverMark()) {
+      st.leftOverSaid = leftOverMark();
+      return showErrors({ styles: `This look isn't added yet. Press ${placeTaken(st.addStyle) ? "Save this style" : "Add this style"} to keep it, or Next again to go on without it.` });
+    }
     btn.classList.add("busy");
     btn.setAttribute("aria-busy", "true");
     btn.disabled = true;

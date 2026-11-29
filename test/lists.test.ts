@@ -1276,11 +1276,11 @@ describe("signs & songs and the file's own style", () => {
     const answer = await list(settings, "tt0000871:1:5", playing("Show.S01E05.Untried.mkv"));
     expect(altsOf(answer.subtitles[0])).toContain("ss9872");
     expect(labelOf(answer, "ss9871")).toBe("Auto sync · BttrSubs");
-    // With nothing next in line, it is known not to sync: no status.
+    // With nothing next in line, it is known not to sync, and says so.
     sites((url) => subsource(url, { arabic: [sub(9873, "Show S01E05 1080p WEB", { downloads: 100, language: "arabic" })] }, { "9873": srt(dialogue(973)) }, 172));
     await fileWithTrack("Show.S01E05.Alone.mkv", dialogue(72), { audioLang: "eng" });
     const alone = await list({ ...settings, subsource: "sk_untried_label_key_72" }, "tt0000872:1:5", playing("Show.S01E05.Alone.mkv"));
-    expect(labelOf(alone, "ss9873")).toBe("BttrSubs");
+    expect(labelOf(alone, "ss9873")).toBe("Not synced · BttrSubs");
     // The next in line's tries end here, not in the tests that follow.
     await (await import("../src/sync.js")).settled();
   }, 30000);
@@ -1485,6 +1485,23 @@ describe("the first list on a file timed by its own track", () => {
     const download = await realFetch(answer.subtitles[0].url.replace("https://sync.example", base));
     expect(download.headers.get("cache-control")).toBe("public, max-age=3600, stale-if-error=2592000");
     expect(await download.text()).toContain(`00:00:${String(Math.floor(lines[0].start / 1000) % 60).padStart(2, "0")}`);
+  }, 20000);
+});
+
+describe("the first list on a file with no subtitle track whose audio is heard already", () => {
+  it("times the subtitle by the speech kept with the file before the labels go out", async () => {
+    const { episode, heard, speechOnlyFile } = await import("./synthetic.js");
+    const ep = episode(733);
+    const filename = "Show.S01E07.WEBDL.mp4";
+    // Every spot of its audio heard on an earlier play, nothing more to hear.
+    await mkdir(path.join(process.cwd(), CACHE, "anchors"), { recursive: true });
+    await writeFile(path.join(process.cwd(), CACHE, "anchors", `${cacheKey({ kind: "file-anchors", filename })}.json`), JSON.stringify({ filename, ...speechOnlyFile(ep.duration, heard(ep.lines, 734), { more: true }) }));
+    const late = ep.lines.map((c) => ({ start: c.start + 1500, end: c.end + 1500 }));
+    sites((url) => subsource(url, { arabic: [sub(9331, "Show S01E07", { language: "arabic" })] }, { "9331": srt(late) }, 133));
+    const answer = await list({ subsource: "sk_speech_in_hand_33", aiostreams: AIO, languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" }, "tt0000733:1:7", playing(filename));
+    expect(answer.subtitles.map(refOfTrack)).toEqual(["ss9331"]);
+    expect(answer.subtitles[0].label).toBe("Synced by audio · BttrSubs");
+    expect(answer.cacheMaxAge).toBe(300);
   }, 20000);
 });
 

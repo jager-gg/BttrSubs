@@ -119,9 +119,10 @@ ${pageHead("BttrSubs · Dashboard", { app: "dashboard", extra: `<meta name="csrf
   </div>
 </dialog>
 ${anidbGuide()}
-<dialog class="help-dialog notes-dialog" id="notes-help" aria-labelledby="notes-title">
-  <div class="help-head"><h2 id="notes-title"></h2><button class="icon-btn" type="button" data-close-notes aria-label="Close"><span class="ic" data-icon="close"></span></button></div>
+<dialog class="help-dialog notes-dialog" id="notes-help" aria-labelledby="notes-title" aria-describedby="notes-kicker">
+  <div class="help-head notes-head"><div><p class="notes-kicker" id="notes-kicker"></p><h2 id="notes-title" tabindex="-1" autofocus></h2></div><button class="icon-btn" type="button" data-close-notes aria-label="Close"><span class="ic" data-icon="close"></span></button></div>
   <div class="notes-body" id="notes-body"></div>
+  <div class="notes-foot"><a class="info-link" id="notes-link" href="#" target="_blank" rel="noopener"></a><button class="btn primary" type="button" data-notes-done>Got it</button></div>
 </dialog>
 <div class="scrim" id="scrim" hidden></div>
 <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>

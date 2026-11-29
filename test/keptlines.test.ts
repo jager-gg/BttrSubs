@@ -48,14 +48,61 @@ async function play(record: FileAnchors) {
     const file = path.join(cachePath("subs"), `${filename}.${++subs}.srt`);
     await writeFile(file, srt(sorted));
     const key = sync.syncKey(`ss${files}0${subs}`, 1, files, filename);
-    const run = () => sync.syncCaptions(key, async () => ({ file }), AIOSTREAMS, `tt0000001:1:${files}`, "series", filename, lang);
+    /** `fresh`: under a key of its own, as a new sync version makes every result again (the file's kept lines stay). */
+    const run = (fresh = "") => sync.syncCaptions(key + fresh, async () => ({ file }), AIOSTREAMS, `tt0000001:1:${files}`, "series", filename, lang);
     const within = async (served: string, ms: number) => {
       const starts = srtStarts(await readFile(served, "utf8"));
       return sorted.filter((l, i) => Math.abs(starts[i] - l.truth) <= ms).length / sorted.length;
     };
-    return { run, within };
+    return { run, within, name: path.basename(file) };
   };
-  return { subtitle };
+  /** Lines kept for the file as an earlier run keeps them (KeptLines in src/sync.ts). */
+  const keep = async (kind: "voiced" | "fitting", source: string, lines: SubLine[]) => {
+    const anchors = path.join(cachePath("anchors"), `${cacheKey({ kind: "file-anchors", filename })}.${kind}`);
+    await writeFile(anchors, JSON.stringify({ source, lines: lines.map((l) => ({ start: l.start, end: l.end })) }));
+  };
+  return { subtitle, keep };
+}
+
+/** Every order of a list. */
+function orders<T>(items: T[]): T[][] {
+  if (items.length <= 1) return [items];
+  return items.flatMap((item, i) => orders([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest]));
+}
+
+/**
+ * A play's subtitles in every order on a file of their own: each synced in that order, asked again
+ * (the next play), then made again from scratch as a new sync version does, with what the file kept
+ * from the first round, and asked again. A subtitle's timing then must not depend on the order, or on
+ * being made again: the lines kept along the way (KeptLines) may change how it gets there, not where
+ * it ends. Each answer after a second asking is held against the first order's, line by line: 90% of
+ * its lines within 0.3 s of theirs, the reach that counts as synced. The ones that differ are returned.
+ * Calibration (the plays below): a subtitle timed by one or the other of two translations that fit the
+ * track, by which was kept first, lands 94.8% of its lines within 0.3 s of the other way; one timed by
+ * lines that fit a track off its voices, 0%.
+ */
+async function differByOrder(record: () => FileAnchors, subs: Array<{ label: string; lines: SubLine[]; lang: string }>): Promise<string[]> {
+  const settled = new Map<string, number[]>();
+  const differ: string[] = [];
+  for (const order of orders(subs)) {
+    const p = await play(record());
+    const handles = [];
+    for (const s of order) handles.push({ label: s.label, ...(await p.subtitle(s.lines, s.lang)) });
+    for (const round of ["", "-again"]) {
+      for (const h of handles) await h.run(round);
+      for (const h of handles) {
+        const done = await h.run(round);
+        const starts = srtStarts(await readFile(done!.file, "utf8"));
+        const first = settled.get(h.label);
+        if (!first) settled.set(h.label, starts);
+        else {
+          const same = starts.filter((t, i) => Math.abs(t - first[i]) <= 300).length / Math.max(1, first.length);
+          if (starts.length !== first.length || same < 0.9) differ.push(`${h.label} in order ${order.map((s) => s.label).join(", ")}${round ? ", made again" : ""}: ${(same * 100).toFixed(1)}% of lines where the first order put them`);
+        }
+      }
+    }
+  }
+  return differ;
 }
 
 describe("a file whose own track is off its voices", () => {
@@ -103,6 +150,37 @@ describe("a file whose own track is off its voices", () => {
     const wrong = await (await p.subtitle(unrelated(episode(135, { minutes: 42 }).lines), "Arabic")).run();
     expect(wrong?.anchors.length ?? 0).toBe(0);
   });
+
+  it("times the one on the voices by its own kept lines when it is made again, not by lines that fit the track", async () => {
+    const p = await play(record());
+    // A translation split unlike the track (it fits nothing there), kept on the voices, and a copy
+    // of its lines kept as fitting the track, timed as the track is.
+    const lines = runOn(without(retimedByOthers(faithful(ep.lines), 136, { jitter: 150 }), 137, 0.5), 138, { merge: 0.6 });
+    const onVoices = await p.subtitle(lines.map((l) => ({ ...l, start: l.start + 140, end: l.end + 140 })), "Arabic");
+    await p.keep("voiced", onVoices.name, lines);
+    await p.keep("fitting", "other.srt", lines.map((l) => {
+      const by = offBy[Math.floor(l.start / 60_000) % offBy.length];
+      return { ...l, start: l.start + by, end: l.end + by };
+    }));
+    const timed = await onVoices.run();
+    expect(timed?.reference).toBe("voiced");
+    expect(await onVoices.within(timed!.file, 300)).toBeGreaterThan(0.9);
+  });
+
+  it("times each subtitle the same whatever order they come in, and when made again", async () => {
+    const byTrack = (lines: SubLine[]) => lines.map((l) => {
+      const by = offBy[Math.floor(l.start / 60_000) % offBy.length];
+      return { ...l, start: l.start + by, end: l.end + by };
+    });
+    const splitOtherwise = runOn(without(retimedByOthers(faithful(ep.lines), 136, { jitter: 150 }), 137, 0.5), 138, { merge: 0.6 });
+    const differ = await differByOrder(record, [
+      { label: "on the voices", lines: faithful(ep.lines), lang: "English" },
+      { label: "another cut", lines: otherCut(), lang: "Arabic" },
+      { label: "timed as the track", lines: byTrack(retimedByOthers(faithful(ep.lines), 139, { jitter: 100 })), lang: "Danish" },
+      { label: "on the voices, split otherwise", lines: splitOtherwise, lang: "Dutch" }
+    ]);
+    expect(differ).toEqual([]);
+  }, 120_000);
 });
 
 describe("a translation that fits nothing in the file's own track", () => {
@@ -137,6 +215,15 @@ describe("a translation that fits nothing in the file's own track", () => {
     expect(refused?.anchors.length ?? 0).toBe(0);
     expect(refused?.fittingTried).toBe(true);
   });
+
+  it("times each subtitle the same whatever order they come in, and when made again", async () => {
+    const differ = await differByOrder(record, [
+      { label: "fits the track", lines: full(), lang: "English" },
+      { label: "fits nothing there", lines: condensed(), lang: "Danish" },
+      { label: "fits the track too", lines: stepped(retimedByOthers(faithful(ep.lines), 158, { jitter: 150 }), cuts, shifts), lang: "Arabic" }
+    ]);
+    expect(differ).toEqual([]);
+  }, 120_000);
 });
 
 describe("a timing by another subtitle's lines that holds for part of the file only", () => {

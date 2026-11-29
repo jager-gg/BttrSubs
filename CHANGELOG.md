@@ -2,6 +2,18 @@
 
 Each version is a tag (`v1.0.0`) with an image on GitHub's registry (`ghcr.io/jager-gg/bttrsubs:1.0.0`, `:1.0`, `:1` and `:latest`). Versions follow [semantic versioning](https://semver.org): a major version can need a step when upgrading, and its section says which.
 
+## [1.5.0]
+
+More subtitles sync. Nothing to do when upgrading.
+
+- **Other releases:** a subtitle made for another release is timed by the words it shares with one already synced.
+- **Longer openings:** files with no subtitle track sync even when a subtitle is up to two minutes off.
+- **Tracks off the voices:** when a file's own subtitle track is off the voices, every subtitle follows the voices.
+- **Not synced:** tracks that can't be timed say so.
+- **Fewer "Auto sync" labels:** a file whose audio was heard before is timed right away.
+- **Dashboard:** cleared errors stay viewable, Activity fits more rows, and What's new shows the full notes.
+- **Setup:** warns before dropping a look you didn't add.
+
 ## [1.4.0]
 
 More subtitles sync, and timing is faster. Nothing to do when upgrading.

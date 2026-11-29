@@ -107,7 +107,7 @@ html.calm .intertitle::after { animation: none; }
 .switch::after { border-radius: 2px; }
 .tube, .tube > i { border-radius: 1px; }
 .stick i { border-radius: 1px 1px 0 0; }
-.drawer, .help-dialog, .cfg-dialog, .savebar, .toast, .info-pop, .src-strip img, .src img, .src-ic, .err-src img { border-radius: 3px; }
+.drawer, .help-dialog, .cfg-dialog, .savebar, .toast, .info-pop, .src-chip img, .src img, .src-ic, .err-src img { border-radius: 3px; }
 .tab, .tab-marker, .side .side-link, .text-btn, .icon-btn, .info-btn, .skip, .brand, .picks li, .cfg-steps .step-num, :focus-visible { border-radius: 3px; }
 /* Buttons, the sidebar and choices keep normal case: capitals are for titles, section labels and table heads. */
 

@@ -59,7 +59,8 @@ const ssh = process.platform === "win32" && existsSync("C:\\Windows\\System32\\O
 const tar = process.platform === "win32" && existsSync("C:\\Windows\\System32\\tar.exe") ? "C:\\Windows\\System32\\tar.exe" : "tar";
 
 async function pull(): Promise<void> {
-  const inside = "cd /app/cache && tar -cz anchors subtitles stats/activity.json $(ls synced/*.json 2>/dev/null)";
+  // The sync results with the files they served: `npm run score` compares what it serves with those.
+  const inside = "cd /app/cache && tar -cz anchors subtitles stats/activity.json synced";
   const archive = await run(ssh, [HOST, `docker exec ${CONTAINER} sh -c '${inside}'`]);
   await rm(cache, { recursive: true, force: true });
   await mkdir(cache, { recursive: true });

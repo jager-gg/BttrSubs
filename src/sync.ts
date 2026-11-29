@@ -32,6 +32,8 @@ import { jellyfinToken, linkedInstallUrls } from "./aiostreamsAccount.js";
 import { jellyfinItemIds, jellyfinVersions } from "./aiostreamsJellyfin.js";
 import { kitsuEpisode } from "./ids.js";
 import { FILM_FRAME_MS, keptInOrder, linesOverShift, onFileLines, timingByLines } from "./align.js";
+import { textLines } from "./srt.js";
+import { timingByWords, type SaidLine, type WordTiming } from "./words.js";
 import { TRACK_CHECK, trackCheckSpots, trackOffVoices, voicesSay, type VoiceSpot } from "./trackcheck.js";
 import { laidOutForPlayers } from "./respace.js";
 import { backgroundReadFits, checkHost, checkReadable, checkReads, fetchFile, noteRead, noteReadOk, noteRefusal, PrivateHost, ReadsPaused, refusalStatus } from "./reads.js";
@@ -3731,8 +3733,9 @@ async function keptVoiceSpots(filename: string): Promise<VoiceSpot[] | undefined
  * place of the file's own subtitle track (linesView). Two kinds, the first of each a file gets:
  *
  * - "voiced": a subtitle the voices show to be on them, on a file whose own track they show to be
- *   off them. That track would time every other subtitle off the voices too, so translations for
- *   the file are timed by these lines from the start.
+ *   off them. That track would time every subtitle off the voices, and so would "fitting" lines
+ *   timed by it, so every subtitle for the file is timed by these lines from the start, the one
+ *   they were kept from too.
  * - "fitting": a translation the file's own track timed over most of its windows. A subtitle that
  *   fits nothing in that track (fewer lines, split another way) is timed by these lines before
  *   speech gets its turn: subtitles of one title share their line starts more than they share a
@@ -3787,11 +3790,10 @@ async function linesSource(filename: string, kind: LinesKind): Promise<string | 
  */
 async function linesKeptSince(done: SyncResult, filename: string): Promise<boolean> {
   if (done.speechOnly || done.outruns) return false;
-  if (!done.voiced && !done.asCame && !done.overTrack) {
-    const source = await linesSource(filename, "voiced");
-    if (source !== undefined && source !== done.source) return true;
-  }
-  if (done.anchors.length === 0 && !done.fittingTried) {
+  const voicedSource = await linesSource(filename, "voiced");
+  if (voicedSource !== undefined && !done.voiced && !done.asCame && !done.overTrack) return true;
+  // Lines that fit a track the voices show to be off them time nothing (see syncCaptions).
+  if (voicedSource === undefined && done.anchors.length === 0 && !done.fittingTried) {
     const source = await linesSource(filename, "fitting");
     if (source !== undefined && source !== done.source) return true;
   }
@@ -4037,6 +4039,15 @@ async function storedAnchors(filename: string): Promise<FileAnchors | undefined>
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether a file with no subtitle track has its audio heard already, kept with its readings: a sync
+ * to it then reads nothing more and takes about as long as one by a subtitle track.
+ */
+export async function speechInHand(filename: string): Promise<boolean> {
+  const stored = await storedAnchors(filename);
+  return Boolean(stored?.speechOnly && stillValid(stored) && stored.windows.some((w) => w.cues.length > 0));
 }
 
 /** Writes a file whole or not at all: a download reading it meanwhile gets the old one or the new one. */
@@ -5079,7 +5090,7 @@ export function judge(stored: FileAnchors, captions: Cue[], lang?: string): { ve
   // Timed by speech, by its plan: one shift, or a shift per stretch where it steps (see syncCaptions).
   const heardWhole = (view: FileAnchors, timed: Cue[], speech: NonNullable<ReturnType<typeof bySpeech>>) => whole(view, timed, planShifts(speech.anchors, timed, speech.reference));
   if (stored.speechOnly) {
-    const speech = bySpeech(stored, captions);
+    const speech = bySpeech(stored, captions, SPEECH_LEAD_MS, true);
     return speech && heardWhole(stored, captions, speech) ? { verdict: "synced", anchors: speech.anchors, offsets: [], bySpeech: true } : { verdict: "unsynced", anchors: [], offsets: [] };
   }
   const track = trackChoice(stored, captions, lang);
@@ -5099,7 +5110,7 @@ export function judge(stored: FileAnchors, captions: Cue[], lang?: string): { ve
     if (far && whole(found, timed, planShifts(far.anchors, timed))) return { verdict: "synced" as const, anchors: far.anchors, offsets: far.measuredWindows.map((w) => w.measured.offset), far: far.centre, track };
     const started = byStarts(found, timed);
     if (started && whole(found, timed, planShifts(started.anchors, timed, [], true))) return { verdict: "synced" as const, anchors: started.anchors, offsets: started.measuredWindows.map((w) => w.measured.offset), byStarts: true, track };
-    const speech = bySpeech(found, timed);
+    const speech = bySpeech(found, timed, SPEECH_LEAD_MS, true);
     return speech && heardWhole(found, timed, speech) ? { verdict: "synced" as const, anchors: speech.anchors, offsets, bySpeech: true } : undefined;
   };
   if (!fitsFile(measuredWindows)) return heard() ?? { verdict: "wrong", anchors: [], offsets };
@@ -5125,8 +5136,11 @@ export function judge(stored: FileAnchors, captions: Cue[], lang?: string): { ve
  * when each has at least SPEECH_STRETCH_WINDOWS that say so clearly on their own. A step that fewer
  * windows show can't be placed, and the one shift the others agree on would leave that side's lines
  * seconds off, so nothing is timed: more of the file is heard first (see hearMoreSpeech).
+ *
+ * With `far`, speech that meets no clear shift within the usual reach is searched further (see
+ * farSpeech); `far` on the result is the shift so found.
  */
-export function bySpeech(found: FileAnchors, captions: Cue[], lead = SPEECH_LEAD_MS): { anchors: Anchor[]; reference: Cue[]; score: number; margin: number; windows: number; steps?: number } | undefined {
+export function bySpeech(found: FileAnchors, captions: Cue[], lead = SPEECH_LEAD_MS, far = false): { anchors: Anchor[]; reference: Cue[]; score: number; margin: number; windows: number; steps?: number; far?: number } | undefined {
   if (found.speechBy !== "silero") return undefined;
   const heard = speechHeard(found);
   if (heard.length < SPEECH_MIN_ANCHORS) return undefined;
@@ -5138,11 +5152,41 @@ export function bySpeech(found: FileAnchors, captions: Cue[], lead = SPEECH_LEAD
   const step = speechStep(curves, SPEECH_STRETCH_WINDOWS);
   if (step) return { anchors: placed([...step.before.anchors, ...step.after.anchors]), reference, score: Math.min(step.before.score, step.after.score), margin: Math.min(step.before.margin, step.after.margin), windows: curves.length, steps: 1 };
   const fit = fitCurves(curves);
-  if (!clearSpeech(fit, SPEECH_MIN_ANCHORS)) return undefined;
+  if (!clearSpeech(fit, SPEECH_MIN_ANCHORS)) {
+    const wide = far ? farSpeech(heard, captions) : undefined;
+    return wide && { anchors: placed(wide.anchors), reference, score: wide.score, margin: wide.margin, windows: wide.windows, far: wide.offset };
+  }
   // The windows the one shift leaves out meet the voices at a shift of their own, too few to time by.
   if (speechStep(curves, SPEECH_STEP_SEEN_WINDOWS)) return undefined;
   return { anchors: placed(fit.anchors), reference, score: fit.score, margin: fit.margin, windows: curves.length };
 }
+
+/**
+ * Speech that meets no clear shift within the usual reach (SPEECH_RANGE_MS), searched as far as line
+ * starts are (WIDE_RANGE_MS, see farTiming): a release that opens with a logo, a recap or a longer
+ * cold open than the one a subtitle was timed to moves every line by that much. One shift for the
+ * whole file, beyond the usual reach, held to the usual search's tests: clear (clearSpeech), and no
+ * windows left out at a shift of their own (speechStep). As with farTiming, it moves no more than
+ * FAR_MAX_BEFORE_START lines to before the file starts: a longer cut's subtitle with a scene more
+ * after its cold open sits that far off everywhere but the cold open.
+ *
+ * Calibration (29 stored files with no subtitle track, each with every cached subtitle, searched to
+ * WIDE_RANGE_MS): of 14,207 pairs with another episode's or show's subtitle, none passes; the nearest
+ * stood out by 0.89 times chance's spread (SPEECH_CHANCE is 1.2), margin 0.14. Of 110 pairs with the
+ * episode's own subtitles, 4 that the usual search left untimed pass, by 1.59 to 3.49.
+ */
+function farSpeech(heard: Array<{ from: number; to: number; speech: Cue[] }>, captions: Cue[]): (SpeechFit & { windows: number }) | undefined {
+  const curves = speechCurves(heard, captions, WIDE_RANGE_MS);
+  if (curves.length < SPEECH_MIN_ANCHORS) return undefined;
+  const fit = fitCurves(curves, WIDE_RANGE_MS);
+  if (!fit || Math.abs(fit.offset) <= SPEECH_RANGE_MS || !clearSpeech(fit, SPEECH_MIN_ANCHORS)) return undefined;
+  if (speechStep(curves, SPEECH_STEP_SEEN_WINDOWS)) return undefined;
+  if (captions.filter((c) => c.start + fit.offset < 0).length > FAR_MAX_BEFORE_START) return undefined;
+  return { ...fit, windows: curves.length };
+}
+
+/** How far either way the usual speech search reaches (speechCurve's range). */
+const SPEECH_RANGE_MS = 20000;
 
 /** The windows whose speech bySpeech times by: at least SPEECH_WINDOW_VOICES voices heard in each. */
 function speechHeard(found: FileAnchors): Array<{ from: number; to: number; speech: Cue[] }> {
@@ -5299,6 +5343,45 @@ export function byLines(stored: FileAnchors, captions: Cue[], lang?: string): { 
     return { shifts: timed.shifts, anchors, track, paired: timed.alignment.pairs.length };
   }
   return undefined;
+}
+
+/**
+ * The captions timed by the words they share with the subtitle kept as fitting the file (words.ts):
+ * that subtitle's words at the times it was served, against the captions' own. Undefined when its
+ * file isn't in the cache, its lines don't pair with what was served, or the words don't say so.
+ */
+async function wordsTiming(fitting: KeptLines, text: string, ext: string, captions: Cue[]): Promise<WordTiming | undefined> {
+  let reference: SaidLine[];
+  try {
+    const file = path.join(cachePath("subtitles"), fitting.source);
+    const theirs = decodeSubtitle(await readFile(file));
+    const theirExt = path.extname(file).toLowerCase();
+    const cues = captionCues(theirs, theirExt);
+    if (cues.length !== fitting.lines.length) return undefined;
+    const served = new Map(cues.map((c, i) => [c.start, fitting.lines[i]]));
+    reference = textLines(theirs, theirExt).flatMap((l) => {
+      const at = served.get(l.start);
+      return at ? [{ start: at.start, end: at.end, text: l.text }] : [];
+    });
+  } catch {
+    return undefined;
+  }
+  const starts = new Set(captions.map((c) => c.start));
+  return timingByWords(
+    textLines(text, ext).filter((l) => starts.has(l.start)),
+    reference
+  );
+}
+
+/** A timing given per caption start, summed up per window of the file (the median shift of the lines landing there), for the log and the dashboard. */
+function shiftsPerWindow(found: FileAnchors, shifts: Map<number, number>, score: number): Anchor[] {
+  const landed = [...shifts].map(([start, shift]) => ({ at: start + shift, shift })).sort((a, b) => a.at - b.at);
+  return found.windows
+    .filter((w) => !w.heard && !w.bridge)
+    .flatMap((w) => {
+      const here = landed.filter((l) => l.at >= w.from && l.at < w.to).map((l) => l.shift).sort((a, b) => a - b);
+      return here.length ? [{ from: w.from, to: w.to, offset: here[Math.floor(here.length / 2)], score: Math.round(score * 100) / 100 }] : [];
+    });
 }
 
 /** A shift for any caption start: its own when known, else that of the nearest start that has one. */
@@ -5562,6 +5645,8 @@ export interface SyncResult {
   speechOnly?: boolean;
   /** Timed line by line to the file's own lines (see byLines), not by a shift per stretch. */
   byLines?: boolean;
+  /** Timed by the words it shares with a subtitle the file's own track timed (see wordsTiming). */
+  byWords?: boolean;
   /** A shift per stretch found by where lines start, not by how they overlap (see byStarts). */
   byStarts?: boolean;
   /** A shift per stretch found by how the lines fill the file's moments, further apart than the windows' search reaches (see coverStretches). */
@@ -5662,7 +5747,7 @@ export function firstPassSync(key: string): SyncResult | undefined {
 }
 
 /** Bumped when the sync method changes: older results are ignored and download URLs change, so no cache keeps old timing. */
-export const SYNC_VERSION = 38;
+export const SYNC_VERSION = 40;
 
 /**
  * Whether captions belong to the file at all: at least half of the measured
@@ -5924,10 +6009,10 @@ export function syncCaptions(
     // stored: the file's readings as kept on disk; found: the track these captions are timed by.
     let stored = await fileAnchors(aiostreamsUrl, videoId, type, filename);
     if (!stored) return undefined; // lookup failed: try again next time
-    // A file whose own track is off its voices, with a subtitle on them kept in its place: a
-    // translation is timed by that subtitle's lines (linesView). Not that subtitle itself.
-    const voicedKept = stored.speechOnly ? undefined : await keptLines(filename, "voiced");
-    const voicedRef = voicedKept && voicedKept.source !== path.basename(source.file) ? voicedKept : undefined;
+    // A file whose own track is off its voices, with a subtitle on them kept in its place: every
+    // subtitle for it is timed by that subtitle's lines (linesView). That subtitle too: its kept lines
+    // are its timing on the voices, and the track (or lines that fit it) would time it off them.
+    const voicedRef = stored.speechOnly ? undefined : await keptLines(filename, "voiced");
     /** The kept lines these are timed by in place of the file's own track: `by`, or its voiced lines. */
     const voiced = lang ? (by ?? voicedRef) : undefined;
     const marks: Partial<SyncResult> = { ...(voicedRef ? { voiced: true } : {}), ...(by ? { fittingTried: true } : {}) };
@@ -6126,12 +6211,41 @@ export function syncCaptions(
     // it, where the file has one kept (KeptLines, "fitting"), by every way above. Timed so, it is
     // served as any timing by lines is; else it goes on as before.
     if (anchors.length === 0 && by) return undefined;
+    // Lines that fit the track carry the track's timing. Where the voices heard put this subtitle on
+    // them as it came and those lines off them, the track is off its voices: the timing they gave is
+    // refused, and so is timing by their words, and speech gets its turn, which keeps the subtitle on
+    // the voices for the others (overTrack). The same rule as for a subtitle timed by speech.
+    let fittingOffVoices = false;
     if (anchors.length === 0 && lang && !voiced && !found.speechOnly && factor === 1) {
       const fitting = await keptLines(filename, "fitting");
       if (fitting && fitting.source !== path.basename(source.file)) {
         marks.fittingTried = true;
         const timed = await run(fitting);
-        if (timed) return timed;
+        const spots = voiceSpotsOf(stored);
+        const said = timed && timed.anchors.length > 0 && spots.length ? trackOffVoices(captions.map((c) => c.start), captionCues(decodeSubtitle(await readFile(timed.file), lang), ext).map((c) => c.start), spots) : undefined;
+        if (said?.off) {
+          fittingOffVoices = true;
+          count("sync.fittingOffVoices");
+          console.log(`sync: ${filename}: timed by ${fitting.source}, which fits the file's own track, ${said.track.met} of ${said.track.lines} line starts meet a voice heard, and ${said.subtitle.met} of ${said.subtitle.lines} as it came (chance ${Math.round(said.chance * 100)}%): the track is off the voices, not followed`);
+        } else if (timed) return timed;
+      }
+    }
+    // Nor by those lines' times, yet the kept subtitle says the same words: each line takes the shift
+    // its words have there (wordsTiming). Dub captions too: only a subtitle with the same words is
+    // timed so. Not where the file's own track is off its voices: that subtitle was timed by it.
+    let wordTimed = false;
+    if (anchors.length === 0 && !voicedRef && !fittingOffVoices && !found.speechOnly && factor === 1) {
+      const fitting = await keptLines(filename, "fitting");
+      if (fitting && fitting.source !== path.basename(source.file)) {
+        const said = await wordsTiming(fitting, text, ext, captions);
+        if (said && !notTheFile(found, shiftLookup(said.shifts), "its words are those of a subtitle that fits the file")) {
+          lineTimed = said.shifts;
+          anchors = shiftsPerWindow(found, said.shifts, said.placed);
+          wordTimed = true;
+          noFit = false;
+          count("sync.byWords");
+          console.log(`sync: ${filename}: no timing fits, but its words are those of ${fitting.source}, which fits the file: ${Math.round(said.placed * 100)}% of its lines placed by ${said.runs} runs of words, in ${said.stretches.length} stretch${said.stretches.length === 1 ? "" : "es"}`);
+        }
       }
     }
     // Speech in the audio, as a last resort.
@@ -6140,6 +6254,8 @@ export function syncCaptions(
     let heard = false;
     /** Windows whose speech could be measured, when timed by speech: each should land on the timing. */
     let speechWindows = 0;
+    /** Timed by speech at one shift beyond the usual reach (farSpeech). */
+    let farSpeechTimed = false;
     // A file timed from its index has no audio read yet, nor has one whose pictures were read in windows
     // (a picture track's read takes no audio with it): it's heard now, the last resort's turn.
     if (anchors.length === 0 && (stored.source === "index" || stored.image) && stored.audio !== undefined && stored.speechBy !== "silero") {
@@ -6153,7 +6269,7 @@ export function syncCaptions(
       // Dub captions lead their voices by less than translations do, and by how much depends on who
       // timed them (voiceLeadFor), as when they are moved onto the voices.
       const lead = lang ? SPEECH_LEAD_MS : voiceLeadFor(source.file);
-      let speech = bySpeech(found, captions, lead);
+      let speech = bySpeech(found, captions, lead, true);
       // Speech must account for the whole file too (accountsForFile), one shift or a shift per
       // stretch alike, by the stepped plan when it steps. On a file with no subtitle track this
       // judges whatever has been heard: the five windows of the first pass or, once more of the
@@ -6181,7 +6297,11 @@ export function syncCaptions(
         heard = true;
         noFit = false;
         count("sync.bySpeech");
-        console.log(`sync: ${filename}: ${found.speechOnly ? "no subtitle track" : "no fit to the subtitle track"}; timed by speech in the audio (score ${speech.score}, margin ${speech.margin})`);
+        if (speech.far !== undefined) {
+          farSpeechTimed = true;
+          count("sync.farSpeech");
+        }
+        console.log(`sync: ${filename}: ${found.speechOnly ? "no subtitle track" : "no fit to the subtitle track"}; timed by speech in the audio (score ${speech.score}, margin ${speech.margin}${speech.far !== undefined ? `, ${Math.round(speech.far / 100) / 10} s off, beyond the usual 20 s` : ""})`);
         if (withinHearing(anchors)) {
           anchors = anchors.map((a) => ({ ...a, offset: 0 }));
           count("sync.speechKept");
@@ -6214,7 +6334,9 @@ export function syncCaptions(
     // hearMoreSpeech).
     // Once that is heard: speech that hints at a step it can't place (stepSpots), whether it timed
     // these by one shift or not at all, has the audio heard where the step calls for, once a file.
-    const stepAt = found.speechOnly && stepSpeechToHear(stored) ? stepSpots(found, captions, windowMs(stored.bitrate)) : undefined;
+    // A shift beyond the usual reach has passed the step test at its own reach already: the usual
+    // search's hint of a step is chance there.
+    const stepAt = found.speechOnly && !farSpeechTimed && stepSpeechToHear(stored) ? stepSpots(found, captions, windowMs(stored.bitrate)) : undefined;
     const speechPending = (Boolean(found.speechOnly) && (anchors.length < SPEECH_SURE_WINDOWS || anchors.length < speechWindows) && moreSpeechToHear(stored)) || stepAt !== undefined;
     if (stepAt) console.log(`sync: ${filename}: speech hints at a step it can't place; hearing the audio at ${stepAt.length} more spots (${stepAt.map((s) => `${Math.round(s / 1000)}s`).join(", ")})`);
     else if (speechPending) console.log(`sync: ${filename}: ${anchors.length ? `timed by ${anchors.length} of ${found.windows.length} windows of speech` : "not timed by speech yet"}; hearing ${MORE_SPOTS.length} more spots of the audio`);
@@ -6413,8 +6535,8 @@ export function syncCaptions(
     const done = [...(movedLines ? [`${movedLines} lines moved onto their own line`] : []), ...(timed.nudges.size ? [`${timed.nudges.size} lines snapped to the file`] : [])];
     console.log(`sync: ${filename}: ${anchors.map((a) => `${Math.round(a.from / 1000)}s ${a.offset >= 0 ? "+" : ""}${a.offset}ms (${a.score})`).join(", ")}${done.length ? `; ${done.join(", ")}` : ""}`);
     const timedBy = lineTrack ?? track;
-    const measuredBy = heard || found.speechOnly || timedBy === undefined ? "speech" : voiced ? (by ? "subtitle" : "voiced") : (stored.trackLangs?.[String(timedBy === "first" ? stored.track : timedBy)] ?? "und");
-    const result: SyncResult = { file: out, anchors, filename, source: path.basename(source.file), ...(heard ? { bySpeech: true } : {}), ...(overTrack ? { overTrack: true } : {}), ...(found.speechOnly ? { speechOnly: true } : {}), ...(lineTimed ? { byLines: true } : {}), ...(coverTimed ? { byCover: true } : {}), ...(startTimed ? { byStarts: true } : {}), ...(factor !== 1 ? { factor } : {}), ...(voiceShift !== undefined ? { voiceShift } : {}), reference: measuredBy, ...(timed.nudges.size ? { snapped: timed.nudges.size } : {}), ...(movedLines ? { moved: movedLines } : {}), ...marks };
+    const measuredBy = heard || found.speechOnly || timedBy === undefined ? "speech" : wordTimed ? "subtitle" : voiced ? (by ? "subtitle" : "voiced") : (stored.trackLangs?.[String(timedBy === "first" ? stored.track : timedBy)] ?? "und");
+    const result: SyncResult = { file: out, anchors, filename, source: path.basename(source.file), ...(heard ? { bySpeech: true } : {}), ...(overTrack ? { overTrack: true } : {}), ...(found.speechOnly ? { speechOnly: true } : {}), ...(lineTimed && !wordTimed ? { byLines: true } : {}), ...(wordTimed ? { byWords: true } : {}), ...(coverTimed ? { byCover: true } : {}), ...(startTimed ? { byStarts: true } : {}), ...(factor !== 1 ? { factor } : {}), ...(voiceShift !== undefined ? { voiceShift } : {}), reference: measuredBy, ...(timed.nudges.size ? { snapped: timed.nudges.size } : {}), ...(movedLines ? { moved: movedLines } : {}), ...marks };
     // Dub captions the track timed on a file whose English audio is still to be heard: it is read in
     // the background, and these are synced again by it on the next request (see hearDubVoices).
     // Not for the file's own track (ownTimed): the voices wouldn't move it.
@@ -6425,10 +6547,10 @@ export function syncCaptions(
     const asServed = () => captions.map((c) => ({ start: c.start + servedShift(c.start), end: c.end + servedShift(c.start) }));
     if (overTrack) await keepLines(filename, "voiced", path.basename(source.file), asServed());
     // A translation the file's own track timed over most of its windows with lines: kept for the
-    // subtitles that fit nothing in that track. Never one timed by kept lines itself, by speech, or
+    // subtitles that fit nothing in that track. Never one timed by kept lines or their words itself, by speech, or
     // while its track is still being checked against the voices.
     const withLines = found.windows.filter((w) => !w.heard && !w.bridge && w.cues.length > 0).length;
-    if (lang && !voiced && !heard && !coverTimed && !found.speechOnly && factor === 1 && !trackCheckPending && withLines > 0 && anchors.length >= FITTING_MIN_WINDOWS * withLines) await keepLines(filename, "fitting", path.basename(source.file), asServed());
+    if (lang && !voiced && !heard && !coverTimed && !wordTimed && !found.speechOnly && factor === 1 && !trackCheckPending && withLines > 0 && anchors.length >= FITTING_MIN_WINDOWS * withLines) await keepLines(filename, "fitting", path.basename(source.file), asServed());
     if (result.voicesPending) hearDubVoices(stored, aiostreamsUrl, videoId, type, filename, anchors);
     if (speechPending) hearMoreSpeech(stored, aiostreamsUrl, videoId, type, filename, stepAt);
     return result;

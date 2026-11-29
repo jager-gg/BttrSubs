@@ -512,7 +512,7 @@
         // When SubDL's day resets is said once, at the top of the page, not under every key.
         const note = m.note && !/midnight UTC/.test(m.note) ? m.note : "";
         return `<div class="meter${m.used ? "" : " unused"}"><div class="meter-top"><span>${m.label}</span><span><b>${n(m.used)}</b> <span class="of">/ ${n(m.max)}</span></span></div><div class="tube ${lvl(s)}${m.used ? "" : " zero"}" style="--v:${Math.min(1, s)}" role="meter" aria-label="${esc(SRC[k.service])} ${esc(k.tag)}, ${m.label}" aria-valuemin="0" aria-valuemax="${m.max}" aria-valuenow="${m.used}"><i></i></div>${note ? `<span class="note">${esc(note)}</span>` : ""}</div>`;
-      }).join("") + (zero.length ? `<p class="meters-zero" style="grid-column:${k.meters.length - zero.length + 1} / -1">${k.meters.length === zero.length ? "Nothing used yet. " : ""}${zero.map((m) => `${esc(m.label)} 0 of ${n(m.max)}${m.note && !/midnight UTC/.test(m.note) ? ` (${esc(m.note)})` : ""}`).join(" · ")}</p>` : "");
+      }).join("") + (zero.length ? `<p class="meters-zero" style="grid-column:${k.meters.length - zero.length + 1} / -1">${k.meters.length === zero.length ? "Nothing used today. " : ""}${zero.map((m) => `${esc(m.label)} 0 of ${n(m.max)}${m.note && !/midnight UTC/.test(m.note) ? ` (${esc(m.note)})` : ""}`).join(" · ")}</p>` : "");
       const refused = k.refused ? `Refused ${n(k.refused)}× this week${k.lastRefusedAt ? `, last at ${hhmm(k.lastRefusedAt)}, ${ago(k.lastRefusedAt)}` : ""}` : "Never refused";
       return `<div class="key"><div class="key-id"><span class="src">${srcImg(k.service)}${SRC[k.service]} <span class="mono">${esc(k.tag)}</span></span><span class="state"><span class="dot${k.refused ? " bad" : ""}"></span>${refused}</span><p>${callsLine(k)}</p></div><div class="meters${k.meters.length === 2 ? " two" : ""}">${meters}</div></div>`;
     };
@@ -541,7 +541,9 @@
     const rowH = Math.max(...shown.map(outer));
     const dayH = outer($(".log-day", p));
     const colsH = outer($(".log-cols", p));
-    const pagerH = ($(".pager", p)?.getBoundingClientRect().height ?? 44) + 28;
+    // The pager's room: its gap from the list, its own height, and 16 px clear of the window's edge.
+    const pager = $(".pager", p);
+    const pagerH = (pager ? pager.getBoundingClientRect().bottom - log.getBoundingClientRect().bottom : 64) + 16;
     const below = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
     const room = innerHeight - (log.getBoundingClientRect().top + scrollY) - pagerH - below - 2 * dayH - colsH;
     fit.size = size;
@@ -595,21 +597,22 @@
       return `${head}${i === 0 ? cols : ""}<button class="log-row" type="button" data-row="${state.page * PAGE + i}" aria-label="${esc(said)}"><span class="t">${hhmm(a.at)}</span><span class="what">${breakable(a.what)}${a.debug ? '<span class="dbg">test</span>' : ""}</span><span class="sub"><span class="kind">${kind}</span><span class="res${cue === "error" ? " bad" : ""}"><i class="cue ${a.kind === "list" ? "list" : cue}"></i>${esc(resultWord(a.result))}</span><span class="who">${esc(labelOf(a.link))}</span></span><span class="ms">${took(a.ms)}</span></button>`;
     }).join("");
     const q = (state.filter.q ?? "").trim();
+    // How many requests the filters leave, said once, in the pager under the list.
+    const count = `${n(rows.length)} ${rows.length === 1 ? "request" : "requests"}${q ? ` matching “${esc(q)}”` : ""}`;
     // The fitted page's height keeps the pager in place from page to page; a list of one page (a filter
     // such as Errors) takes its rows' own height, or its few rows would be stretched over the page.
     const empty = `<div class="empty"><div class="bubs-spot">${Bubs.full({ mood: "sleepy", shadow: false })}</div><div><h2>Nothing matches</h2><p>No ${KINDS[state.filter.kind]} ${q ? `matching “${esc(q)}” ` : ""}${state.filter.link === "all" ? "" : `from ${esc(labelOf(state.filter.link))} `}in the last 7 days${state.debug ? "" : ", test plays left out"}.</p><p style="margin-top:12px"><button class="btn small" type="button" id="reset-filters">Show everything</button></p></div></div>`;
     return `
-      <header class="page-head"><div class="page-title"><h1 id="h-activity">Activity</h1><button class="btn" type="button" id="copy-diag" aria-describedby="diag-what" title="Server status and recent requests. Excludes keys, passwords, tokens and configuration names.">${icon("copy")}Copy diagnostics</button><span class="sr-only" id="diag-what">Copies server status and recent requests. Each request's details have their own Copy diagnostics. Excludes keys, passwords, tokens and configuration names.</span></div><p>Every list and subtitle asked for in the last 7 days. Open a row to see what was picked and how it was timed. ${info("results", "the results", "What the results mean")}</p></header>
+      <header class="page-head"><div class="page-title"><h1 id="h-activity">Activity</h1><button class="btn" type="button" id="copy-diag" aria-label="Copy diagnostics" aria-describedby="diag-what" title="Server status and recent requests. Excludes keys, passwords, tokens and configuration names.">${icon("copy")}<span class="word-long">Copy diagnostics</span><span class="word-short">Diagnostics</span></button><span class="sr-only" id="diag-what">Copies server status and recent requests. Each request's details have their own Copy diagnostics. Excludes keys, passwords, tokens and configuration names.</span></div><p>Every list and subtitle asked for in the last 7 days. Open a row to see what was picked and how it was timed. ${info("results", "the results", "What the results mean")}</p></header>
       <div class="block">
         <div class="filters">
           <label class="search"><span class="ic" data-icon="search"></span><span class="sr-only">Find</span><input class="field" type="search" id="act-search" aria-label="Find in activity" placeholder="Find a file, episode or result" value="${esc(state.filter.q ?? "")}" autocomplete="off" spellcheck="false" aria-keyshortcuts="/"><kbd aria-hidden="true">/</kbd></label>
           <div class="seg" role="group" aria-label="Kind">${[["all", "All"], ["list", "Lists"], ["download", "Downloads"], ["error", "Errors"]].map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${state.filter.kind === k}">${l}</button>`).join("")}</div>
           <select class="select" id="link-filter" aria-label="Configuration"><option value="all">All configurations</option>${links.map((id) => `<option value="${esc(id)}"${state.filter.link === id ? " selected" : ""}>${esc(labelOf(id))}</option>`).join("")}</select>
           <label class="switch-row"><input class="switch" type="checkbox" role="switch" id="debug-toggle-2"${state.debug ? " checked" : ""}> Include the ${n(D.debugCount)} test plays</label>
-          <span class="count">${n(rows.length)} ${rows.length === 1 ? "request" : "requests"}${q ? ` matching “${esc(q)}”` : ""} · last 7 days</span>
         </div>
         <div class="log"${slice.length && fit.min && rows.length > PAGE ? ` style="min-height:${fit.min}px"` : ""}>${slice.length ? body : empty}</div>
-        ${rows.length > PAGE ? `<div class="pager"><button class="btn small" type="button" id="newer"${state.page === 0 ? " disabled" : ""}>Newer</button><span>${n(state.page * PAGE + 1)}–${n(Math.min(rows.length, state.page * PAGE + PAGE))} of ${n(rows.length)}</span><button class="btn small" type="button" id="older"${state.page >= pages - 1 ? " disabled" : ""}>Older</button></div>` : ""}
+        ${rows.length > PAGE ? `<div class="pager"><button class="btn small" type="button" id="newer"${state.page === 0 ? " disabled" : ""}>Newer</button><span class="count">${n(state.page * PAGE + 1)}–${n(Math.min(rows.length, state.page * PAGE + PAGE))} of ${count}</span><button class="btn small" type="button" id="older"${state.page >= pages - 1 ? " disabled" : ""}>Older</button></div>` : slice.length ? `<div class="pager single"><span class="count">${count}</span></div>` : ""}
       </div>`;
   }
   function bindActivity() {
@@ -703,7 +706,6 @@
   function configs() {
     const from = NOW - DAY;
     const list = D.configs;
-    const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
     const row = (c) => {
       const paused = Boolean(state.paused[c.id]);
       const cues = live().filter((a) => a.link === c.id && a.at >= from).map((a) => `<span class="cue ${cueOf(a)}" style="left:${xOf(a.at, from).toFixed(2)}%"></span>`).join("");
@@ -722,13 +724,13 @@
         </div>
           <div class="uses">
             <div class="uses-row"><span class="lbl">Languages</span><span class="vals">${c.languages.length ? c.languages.map((l) => `<span class="chip">${esc(l)}</span>`).join("") : `<span class="pending">${none}</span>`}</span></div>
-            <div class="uses-row"><span class="lbl">Sources</span><span class="vals">${c.sources.length ? `<span class="src-strip" aria-hidden="true">${c.sources.map((s) => `<span title="${esc(srcLabel(s))}">${srcImg(s)}</span>`).join("")}</span><span class="src-names">${esc(andList(c.sources.map(srcLabel)))}</span>` : `<span class="pending">${none}</span>`}</span></div>
+            <div class="uses-row"><span class="lbl">Sources</span><span class="vals">${c.sources.length ? c.sources.map((s) => `<span class="chip src-chip">${srcImg(s)}${esc(srcLabel(s))}</span>`).join("") : `<span class="pending">${none}</span>`}</span></div>
             <div class="uses-row"><span class="lbl">Syncs with</span><span class="vals">${c.aiostreams ? `<span class="mono">${esc(c.aiostreams)}</span>` : `<span class="pending">${c.known ? "No AIOStreams: unsynced" : none}</span>`}</span></div>
             <div class="uses-row"><span class="lbl">Set to</span><span class="vals set-to">${esc(flags.map((f, i) => (i ? f[0].toLowerCase() + f.slice(1) : f)).join(", "))}.</span></div>
           </div>
         <div class="config-side">
           <dl class="figs"><div><dt>lists asked for</dt><dd>${n(c.lists)}</dd></div><div><dt>subtitles served</dt><dd>${n(c.served)}</dd></div><div><dt>${seen ? `last seen ${seenDay === "Today" || seenDay === "Yesterday" ? seenDay.toLowerCase() : esc(seenDay)}` : "not seen yet"}</dt><dd>${seen ? hhmm(seen) : "–"}</dd></div></dl>
-          <div><div class="mini${paused ? " paused" : ""}" aria-label="Last 24 hours">${cues}</div><div class="mini-cap"><span>24 h ago</span><span>now</span></div></div>
+          ${cues ? `<div><div class="mini${paused ? " paused" : ""}" aria-label="Last 24 hours">${cues}</div><div class="mini-cap"><span>24 h ago</span><span>now</span></div></div>` : `<p class="mini-none">No requests in the last 24 hours</p>`}
         </div>
         <div class="actions" role="group" aria-label="${esc(name ?? c.id)}">
           ${c.known ? `<a class="btn small" href="/dashboard/links/configure?link=${encodeURIComponent(c.id)}" data-act="configure">${icon("ext")}Configure</a><button class="btn small" type="button" data-act="copy">${icon("copy")}Copy install URL</button>` : ""}
@@ -924,25 +926,31 @@
     // Files AIOStreams' list dropped while they played: the ones still timed leave no error, so both are counted here.
     const gone = D.unlisted.lost + D.unlisted.recovered;
     const lost = gone && state.errFor === "all" ? `<p class="err-scope err-lost">${n(gone)} playing ${gone === 1 ? "file was" : "files were"} missing from AIOStreams' list ${span}${D.unlisted.recovered ? `: ${D.unlisted.lost ? n(D.unlisted.recovered) : gone === 1 ? "it was" : "all"} still timed through the link an earlier list gave` : ""}${D.unlisted.lost ? `${D.unlisted.recovered ? `, ${n(D.unlisted.lost)} not found, so ${D.unlisted.lost === 1 ? "its" : "their"}` : `, so ${gone === 1 ? "its" : "their"}`} subtitles carry a notice instead of timing` : ""}.${D.unlisted.lost ? " If this keeps happening for one configuration, the AIOStreams URL saved in it may be older than the one its app uses now: paste the app's own URL into it again." : ""}</p>` : "";
-    const row = (g) => `<article class="err${g.debug ? " is-test" : ""}">
+    // A cleared error has no Show in activity: the activity list's Errors filter starts at the clear too.
+    const row = (g, cleared = false) => `<article class="err${g.debug ? " is-test" : ""}${cleared ? " is-cleared" : ""}">
           <span class="err-src">${srcImg(g.where)}<i class="err-dot" aria-hidden="true"></i></span>
           <div class="err-body">
             <h2 class="err-title">${esc(WHERE[g.where] ?? srcLabel(g.where))} ${plainError(g.message)}${g.debug ? '<span class="dbg">test</span>' : ""}</h2>
             <p class="err-meta">${g.links.length ? `<span>${g.links.map((id) => esc(labelOf(id))).join(", ")}</span>` : ""}${g.what ? `<span class="err-on">On ${breakable(g.what)}</span>` : ""}${answeredLine(g) ? `<span>${answeredLine(g)}</span>` : ""}</p>
             <p class="err-do">${whatToDo(g)}</p>
-            <p class="err-raw"><code>${esc(g.message)}</code>${g.inLog ? `<a class="err-go" href="#activity" data-show-activity="${esc(g.links.length === 1 ? g.links[0] : "all")}">Show in activity${icon("chev", "ic chev")}</a>` : ""}</p>
+            <p class="err-raw"><code>${esc(g.message)}</code>${g.inLog && !cleared ? `<a class="err-go" href="#activity" data-show-activity="${esc(g.links.length === 1 ? g.links[0] : "all")}">Show in activity${icon("chev", "ic chev")}</a>` : ""}</p>
           </div>
           <div class="when"><b>${hhmm(g.last)}</b><span>${dayLabel(g.last)}, ${ago(g.last)}</span>${g.times > 1 ? `<span class="err-times"><b>×${n(g.times)}</b> since ${sinceLabel(g.first, g.last)}</span>` : ""}</div>
         </article>`;
     const body = groups.length
       ? groups.map(row).join("")
       : `<div class="empty"><div class="bubs-spot">${Bubs.full({ mood: "beam", shadow: false })}</div><div><h2>No errors${from}${state.clearedAt > NOW - 7 * DAY ? ` since ${when(state.clearedAt)}` : ""}</h2><p>Smooth as butter. When a source fails or times out, it shows here with the configuration it happened in.</p>${state.errFor === "all" ? "" : '<p style="margin-top:12px"><button class="btn small" type="button" id="err-all">Show every configuration</button></p>'}</div></div>`;
+    // Cleared errors stay listed apart, closed, for the rest of their week: they count nowhere.
+    const clearedGroups = errorGroups((D.clearedErrors ?? []).filter((e) => (state.debug || !e.debug) && (state.errFor === "all" || e.link === state.errFor)));
+    const clearedCount = clearedGroups.reduce((sum, g) => sum + g.times, 0);
+    const cleared = clearedGroups.length ? `<details class="more cleared-errors"><summary>${icon("chev")}Cleared this week <span class="count-tag">${n(clearedCount)}</span></summary><p class="err-scope">Kept for 7 days and counted nowhere. Undo is only offered right after clearing.</p>${clearedGroups.map((g) => row(g, true)).join("")}</details>` : "";
     return `
-      <header class="page-head"><h1 id="h-errors">Errors</h1><p>Sources that failed or timed out in the last 7 days. Repeats are one row with a count. Clearing hides them from every count on this page. Nothing is deleted, and Undo is offered for a few seconds after.</p></header>
+      <header class="page-head"><h1 id="h-errors">Errors</h1><p>Sources that failed or timed out in the last 7 days. Repeats are one row with a count. Clearing takes them out of every count on this page; they stay listed under Cleared, and Undo is offered for a few seconds after.</p></header>
       <div class="block">
         <div class="err-tools">${week.length || gone ? `<button class="btn" type="button" id="clear-errors">${icon("hide")}Clear errors</button>` : ""}${links.length > 1 ? `<select class="select" id="err-link" aria-label="Configuration"><option value="all">All configurations</option>${links.map((id) => `<option value="${esc(id)}"${state.errFor === id ? " selected" : ""}>${esc(labelOf(id))}</option>`).join("")}</select>` : ""}${tests ? `<label class="switch-row"><input class="switch" type="checkbox" role="switch" id="err-debug"${state.debug ? " checked" : ""}> Include the ${n(tests)} ${tests === 1 ? "error" : "errors"} from test plays</label>` : ""}${groups.length ? `<span class="err-scope">${scope}</span>` : ""}</div>
         <div>${body}</div>
         ${lost}
+        ${cleared}
       </div>`;
   }
   // Clearing hides the errors from every count; the server keeps them, so the message's Undo brings them back.
@@ -1280,19 +1288,38 @@
     if (inline) inline.innerHTML = noteCards("inline");
     $("#show-notes").hidden = !D.updates.notes && !D.updates.newer;
   }
+  // The dialog: a small label, the release as its title, the changes, and at the foot the release notes and Got it.
+  // It opens on its title (autofocus), never on a button: a finger that opened it sees no ring on Close.
+  const releaseLink = () => `Release notes on GitHub${icon("ext", "ic ext")}<span class="sr-only"> (opens in a new tab)</span>`;
   function openNotes(which) {
     const up = D.updates.newer;
     const d = $("#notes-help");
+    const link = $("#notes-link");
     if (which === "update" && up) {
-      $("#notes-title").textContent = `BttrSubs ${up.version} is out`;
-      $("#notes-body").innerHTML = `<p>You run ${esc(D.version)}. What changed is in its <a href="${esc(up.url)}" target="_blank" rel="noopener">release notes${icon("ext", "ic ext")}<span class="sr-only"> (opens in a new tab)</span></a>.</p><p>To update, in BttrSubs' folder on the server:</p><p><code>docker compose pull &amp;&amp; docker compose up -d</code></p><p>Configurations, stats and these settings are kept: they live in the cache volume. An image updater such as Watchtower does this by itself.</p><p class="notes-foot">Checked once a day. Settings can turn the check off.</p>`;
+      d.dataset.which = "update";
+      $("#notes-kicker").textContent = "Update available";
+      $("#notes-title").textContent = `BttrSubs ${up.version}`;
+      $("#notes-body").innerHTML = `<p class="notes-summary">You run ${esc(D.version)}. To update, in BttrSubs' folder on the server:</p><p><code>docker compose pull &amp;&amp; docker compose up -d</code></p><p>Configurations, stats and these settings are kept: they live in the cache volume. An image updater such as Watchtower does this by itself.</p><p class="notes-small">Checked once a day. Settings can turn the check off.</p>`;
+      link.href = up.url;
+      link.innerHTML = releaseLink();
+      link.hidden = false;
     } else {
       const notes = D.updates.notes;
-      $("#notes-title").textContent = `What's new in BttrSubs`;
+      d.dataset.which = "new";
+      $("#notes-kicker").textContent = "What's new";
+      $("#notes-title").textContent = !notes ? `BttrSubs ${D.version}` : notes.heading === "Unreleased" ? `Since BttrSubs ${D.version}` : `BttrSubs ${notes.heading}`;
+      // "**Title:** text" is a heading over its sentence; bold words without the colon open the sentence.
+      const item = (x) => (x.lead ? `<li><h3>${esc(x.title)}</h3><p>${esc(x.text)}</p></li>` : `<li><p>${x.title ? `<b>${esc(x.title)}</b> ` : ""}${esc(x.text)}</p></li>`);
       $("#notes-body").innerHTML = notes
-        ? `<p class="notes-when">${esc(notesTitle())}</p><ul class="notes-list">${notes.items.map((x) => `<li>${x.title ? `<b>${esc(x.title)}.</b> ` : ""}${esc(x.text)}</li>`).join("")}</ul>`
-        : `<p>This build has no notes.</p>`;
+        ? `${notes.summary ? `<p class="notes-summary">${esc(notes.summary)}</p>` : ""}<ul class="notes-items">${notes.items.map(item).join("")}</ul>`
+        : `<p class="notes-summary">This build has no notes.</p>`;
+      link.hidden = !notes?.url;
+      if (notes?.url) {
+        link.href = notes.url;
+        link.innerHTML = releaseLink();
+      }
     }
+    $("#notes-body").scrollTop = 0;
     paintIcons(d);
     d.showModal();
   }
@@ -1307,7 +1334,20 @@
     toast(dismiss.dataset.dismissNote === "update" ? "Dismissed until the next release." : "Dismissed. What's new is in the footer.");
   });
   $("#show-notes").addEventListener("click", () => openNotes(D.updates.newer && notePref("bttr-note-update") !== D.updates.newer.version ? "update" : "new"));
-  $("#notes-help").addEventListener("click", (e) => { if (e.target === e.currentTarget || e.target.closest("[data-close-notes]")) $("#notes-help").close(); });
+  $("#notes-help").addEventListener("click", (e) => {
+    const d = $("#notes-help");
+    if (e.target === e.currentTarget || e.target.closest("[data-close-notes]")) return d.close();
+    if (!e.target.closest("[data-notes-done]")) return;
+    // Got it: read, so its card in the sidebar (or above the dock) goes, as its own dismiss does.
+    d.close();
+    const update = d.dataset.which === "update";
+    const key = update ? "bttr-note-update" : "bttr-note-new";
+    const value = update ? (D.updates.newer?.version ?? "") : notesKey();
+    if (notePref(key) === value) return;
+    setNotePref(key, value);
+    paintNotes();
+    toast(update ? "Dismissed until the next release." : "Dismissed. What's new is in the footer.");
+  });
 
   // ---------- Settings · Data: clearing, for everything or one configuration ----------
   // Each clear asks once (what it does, for whom), then runs; the message after it offers Undo for a few seconds.

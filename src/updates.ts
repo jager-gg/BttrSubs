@@ -20,7 +20,15 @@ const FIRST_CHECK_MS = 60 * 1000;
 export interface ReleaseNotes {
   /** The section's name: a version ("1.1.0") or "Unreleased" for changes since the last release. */
   heading: string;
-  items: Array<{ title: string; text: string }>;
+  /** The section's opening paragraph, before its list, when it has one. */
+  summary?: string;
+  /**
+   * Each change. `lead`: its bold words are a heading ("**Faster:** timing takes …"); otherwise they
+   * open the sentence ("**A site that stops answering** no longer …").
+   */
+  items: Array<{ title: string; text: string; lead?: boolean }>;
+  /** Where the section is published: the version's release on GitHub, or the list of releases. */
+  url: string;
 }
 
 export interface Release {
@@ -38,14 +46,25 @@ export function newestNotes(changelog: string): ReleaseNotes | undefined {
   const first = sections[0];
   if (!first) return undefined;
   const heading = first.slice(0, first.indexOf("]"));
-  const items = first
-    .split("\n")
+  const lines = first.split("\n").slice(1);
+  // The opening paragraph: the lines before the list (or a sub-heading), blank lines aside.
+  const opening: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("- ") || line.startsWith("#")) break;
+    if (line.trim()) opening.push(line.trim());
+  }
+  const items = lines
     .filter((line) => line.startsWith("- "))
     .map((line) => {
       const titled = /^- \*\*(.+?)\*\*\s*(.*)$/.exec(line);
-      return titled ? { title: plain(titled[1]).replace(/[:,]$/, ""), text: plain(titled[2]) } : { title: "", text: plain(line.slice(2)) };
+      if (!titled) return { title: "", text: plain(line.slice(2)) };
+      // "**Title:** text": a heading, then a sentence of its own, written with a capital.
+      const lead = /[:]$/.test(titled[1].trim());
+      const text = plain(titled[2]);
+      return { title: plain(titled[1]).replace(/[:,]$/, ""), text: lead ? text.replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : text, ...(lead ? { lead } : {}) };
     });
-  return items.length ? { heading, items } : undefined;
+  const url = /^\d+\.\d+\.\d+$/.test(heading) ? `https://github.com/${REPOSITORY}/releases/tag/v${heading}` : `https://github.com/${REPOSITORY}/releases`;
+  return items.length ? { heading, ...(opening.length ? { summary: plain(opening.join(" ")) } : {}), items, url } : undefined;
 }
 
 let notes: ReleaseNotes | undefined | null = null;

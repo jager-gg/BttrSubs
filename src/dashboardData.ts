@@ -311,6 +311,8 @@ export interface DashboardData {
   }>;
   /** The week's errors: what each happened on, test plays marked, whether its request is still in the activity log and still answered. */
   errors: Array<{ at: number; where: string; message: string; link: string; what?: string; debug?: boolean; inLog?: boolean; answered?: boolean }>;
+  /** The week's cleared errors, as kept: counted nowhere, listed apart on Errors. */
+  clearedErrors: Array<{ at: number; where: string; message: string; link: string; what?: string; debug?: boolean; answered?: boolean }>;
   /** Playing files AIOStreams' list didn't hold this week: `lost` went out untimed, `recovered` were read through the link an earlier list gave. */
   unlisted: { lost: number; recovered: number };
   /** How many errors the week had, test plays left out: more than the list holds when it keeps only its newest; `errorsMore` when even that is a floor. */
@@ -415,11 +417,14 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
   });
 
   // ---------- sources this week ----------
-  const used = (s: string) => (weekTotal[`api.${s}`] ?? 0) + (weekTotal[`fetch.${s}`] ?? 0) + (weekTotal[`errors.${s}`] ?? 0) > 0;
+  // A source's calls, through the shared route and through this server's own key where it has one
+  // (OpenSubtitles' own API with OPENSUBTITLES_API_KEY counts as api.opensubtitles.own).
+  const callsOf = (s: string) => (weekTotal[`api.${s}`] ?? 0) + (weekTotal[`api.${s}.own`] ?? 0);
+  const used = (s: string) => callsOf(s) + (weekTotal[`fetch.${s}`] ?? 0) + (weekTotal[`errors.${s}`] ?? 0) > 0;
   const sources = [
     ...SOURCES.filter((s) => (s !== "addons" && s !== "subtitlecat") || used(s)).map((s) => {
       const w = view.sourceWeek?.[ROW_NAME[s]] ?? { picked: 0, served: 0, synced: 0 };
-      return { id: s, calls: weekTotal[`api.${s}`] ?? 0, downloads: weekTotal[`fetch.${s}`] ?? 0, failures: (weekTotal[`api.${s}.fail`] ?? 0) + (weekTotal[`errors.${s}`] ?? 0), ...w };
+      return { id: s, calls: callsOf(s), downloads: weekTotal[`fetch.${s}`] ?? 0, failures: (weekTotal[`api.${s}.fail`] ?? 0) + (weekTotal[`errors.${s}`] ?? 0), ...w };
     }),
     { id: "aiostreams", calls: weekTotal["api.aiostreams"] ?? 0, downloads: 0, failures: 0, picked: 0, served: 0, synced: 0 }
   ];
@@ -462,9 +467,9 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
 
   // ---------- errors: the week's, each with what it happened on and whether its request still answered ----------
   const answered = answeredByRequest();
-  const errors = view.errors
-    .filter((e) => e.at >= now - 7 * DAY)
-    .map((e) => ({ at: e.at, where: e.where, message: e.message, link: e.link ?? "", ...(e.what ? { what: e.what } : {}), ...(e.debug ? { debug: true } : {}), ...(e.inLog ? { inLog: true } : {}), ...(e.req && answered.has(e.req) ? { answered: answered.get(e.req) } : {}) }));
+  const noteOf = (e: StatsView["errors"][number]) => ({ at: e.at, where: e.where, message: e.message, link: e.link ?? "", ...(e.what ? { what: e.what } : {}), ...(e.debug ? { debug: true } : {}), ...(e.inLog ? { inLog: true } : {}), ...(e.req && answered.has(e.req) ? { answered: answered.get(e.req) } : {}) });
+  const errors = view.errors.filter((e) => e.at >= now - 7 * DAY).map(noteOf);
+  const clearedErrors = view.clearedErrors.filter((e) => e.at >= now - 7 * DAY).map(noteOf);
   // The day counters count every error and the list keeps only the newest ERRORS_KEPT, so the week's number
   // is the larger of the two, test plays left out. After a clear this week the counters restart mid-day, so
   // the list is the count, and a full list means at least that many.
@@ -485,6 +490,7 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
     outcomes: view.outcomes,
     configs,
     errors,
+    clearedErrors,
     unlisted: { lost: weekTotal["sync.unlisted"] ?? 0, recovered: weekTotal["sync.unlistedRecovered"] ?? 0 },
     errorsWeek,
     errorsMore: clearedThisWeek && listed >= ERRORS_KEPT,
