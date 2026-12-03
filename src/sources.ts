@@ -10,7 +10,7 @@ import { cacheKey, readJsonCache, writeJsonCache } from "./cache.js";
 import { config } from "./config.js";
 import { fetchPublic, publicHttpsUrl, readCapped } from "./net.js";
 import { sealUrl, type Addon } from "./profile.js";
-import { count, noteError, noteKeyCall } from "./stats.js";
+import { count, noteError, noteKeyCall, keyCallsWithin } from "./stats.js";
 import { languageCode, languageName } from "./langcodes.js";
 import type { StremioSubtitleRequest, SubSourceSubtitle } from "./types.js";
 
@@ -51,6 +51,19 @@ interface SubdlItem {
  */
 const SUBDL_CODES: Record<string, string> = { BR_PT: "pt-br", ZH_BG: "zh-tw" };
 
+/**
+ * A refused search, with what is needed to tell why: what was asked for, how many calls the key
+ * made in the second, ten seconds, minute, hour and day up to it, the headers that speak of a limit
+ * or a wait, and the start of what SubDL said. Never the request's address or the key.
+ */
+async function refusalOf(response: Response, apiKey: string, request: StremioSubtitleRequest, codes: string[]): Promise<string> {
+  const calls = [1000, 10_000, 60_000, 3_600_000, 86_400_000].map((ms) => keyCallsWithin("subdl", apiKey, ms));
+  const headers = [...response.headers].filter(([name]) => /^retry-after$|ratelimit|rate-limit|^x-rate|^cf-mitigated$|^server$/i.test(name)).map(([name, value]) => `${name}: ${value.slice(0, 60)}`);
+  const said = (await response.text().catch(() => "")).split(apiKey).join("[key]").replace(/\s+/g, " ").trim().slice(0, 200);
+  const what = `${request.imdbId}${request.type === "series" ? ` S${request.season ?? "?"}E${request.episode ?? "?"}` : ""} in ${codes.join(",")}`;
+  return `HTTP ${response.status} for ${what}; this key's calls up to it: ${calls[0]} in 1 s, ${calls[1]} in 10 s, ${calls[2]} in a minute, ${calls[3]} in an hour, ${calls[4]} in a day${headers.length ? `; ${headers.join(", ")}` : "; no limit or wait in the answer's headers"}${said ? `; SubDL said: ${said}` : ""}`;
+}
+
 /** SubDL subtitles for the episode (or film) in the given languages (SubSource-style names). */
 const LANGUAGE_NAMES = new Intl.DisplayNames(["en"], { type: "language" });
 
@@ -86,7 +99,7 @@ export async function subdlSubtitles(apiKey: string, request: StremioSubtitleReq
   try {
     const response = await fetch(`${SUBDL_API}?${query}`, { signal: AbortSignal.timeout(10000) });
     noteKeyCall("subdl", apiKey, response);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw new Error(await refusalOf(response, apiKey, request, codes));
     const body = (await response.json()) as { status?: boolean; subtitles?: SubdlItem[] };
     items = body.status ? body.subtitles ?? [] : [];
   } catch (error) {

@@ -2468,6 +2468,150 @@ describe("a first play's list", () => {
     const kept = await list({ ...settings, keepEmbedded: true }, "tt0000719:1:5", playing(filename));
     expect(kept.subtitles.map((t) => t.lang).sort()).toEqual(["Arabic", "Dutch"]);
   }, 15000);
+
+  it("leaves out a language the file has as pictures, unless the link counts text subtitles only", async () => {
+    const filename = "Show.S01E05.Pictures.mkv";
+    const file = release({ codec: "S_HDMV/PGS", language: "ara", name: "Arabic", lines: [{ start: 1000, duration: 2000, text: "x" }, { start: 5000, duration: 2000, text: "y" }] });
+    sites((url, init) => {
+      if (url.hostname === "aiostreams.example.com") return json({ streams: [{ url: "https://files.example/pictures.mkv", behaviorHints: { filename } }] });
+      if (url.hostname === "files.example") {
+        const m = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get("range") ?? "");
+        const from = Number(m?.[1] ?? 0);
+        const to = Math.min(Number(m?.[2] ?? file.length - 1), file.length - 1);
+        const response = new Response(new Uint8Array(file.subarray(from, to + 1)), { status: 206 });
+        Object.defineProperty(response, "url", { value: url.href });
+        return response;
+      }
+      return subsource(url, { arabic: [sub(9921, "Show S01E05", { language: "arabic" })], dutch: [sub(9922, "Show S01E05", { language: "dutch" })] }, {}, 121);
+    });
+    const settings: Settings = { subsource: "sk_file_pics_key_021", aiostreams: AIO, languages: ["Arabic", "Dutch"], allowMachine: false, hearingImpaired: "include" };
+    const answer = await list(settings, "tt0000721:1:5", playing(filename));
+    expect(answer.subtitles.map((t) => [t.lang, refOfTrack(t)])).toEqual([["Dutch", "ss9922"]]);
+    const text = await list({ ...settings, textEmbeddedOnly: true }, "tt0000721:1:5", playing(filename));
+    expect(text.subtitles.map((t) => t.lang).sort()).toEqual(["Arabic", "Dutch"]);
+  }, 15000);
+
+  it("with nothing from any source, reads the file's picture subtitles in the language asked for, and the list after it has them", async () => {
+    const { readRowsWith } = await import("../src/pictureText.js");
+    const { pictureNote } = await import("../src/pictureSubs.js");
+    const { picturesFolder } = await import("../src/kept.js");
+    const { rm } = await import("node:fs/promises");
+    await rm(path.join(picturesFolder(), "tt0000722"), { recursive: true, force: true });
+    const segment = (type: number, data: number[]) => [type, data.length >> 8, data.length & 0xff, ...data];
+    // A display set that shows one solid block of 20 by 40 pixels, and one that clears the screen.
+    const rows = Array.from({ length: 20 }, () => [0, 0x80 | 40, 1, 0, 0]).flat();
+    const shows = Uint8Array.from([
+      ...segment(0x16, [7, 128, 4, 56, 0x10, 0, 1, 0x80, 0, 0, 1, 0, 0, 0, 0, 0, 100, 3, 132]),
+      ...segment(0x14, [0, 0, 1, 235, 128, 128, 255]),
+      ...segment(0x15, [0, 0, 0, 0xc0, 0, 0, rows.length + 4, 0, 40, 0, 20, ...rows]),
+      ...segment(0x80, [])
+    ]);
+    const clears = Uint8Array.from([...segment(0x16, [7, 128, 4, 56, 0x10, 0, 2, 0, 0, 0, 0]), ...segment(0x80, [])]);
+    const lines = Array.from({ length: 24 }, (_, i) => [
+      { start: 10_000 + i * 5000, duration: 0, text: `show ${i}` },
+      { start: 12_000 + i * 5000, duration: 0, text: "clear" }
+    ]).flat();
+    const file = release({ codec: "S_HDMV/PGS", language: "dut", name: "Dutch", lines, encoding: { algo: 3, pack: (data) => (data.toString() === "clear" ? clears : shows) } });
+    const filename = "Show.S01E05.Read.mkv";
+    readRowsWith(async (_script, read) => read.map(() => ({ text: "Een regel", sure: 0.99 })));
+    try {
+      sites((url, init) => {
+        if (url.hostname === "aiostreams.example.com") return json({ streams: [{ url: "https://files.example/read.mkv", behaviorHints: { filename } }] });
+        if (url.hostname === "files.example") {
+          const m = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get("range") ?? "");
+          const from = Number(m?.[1] ?? 0);
+          const to = Math.min(Number(m?.[2] ?? file.length - 1), file.length - 1);
+          const response = new Response(new Uint8Array(file.subarray(from, to + 1)), { status: 206 });
+          Object.defineProperty(response, "url", { value: url.href });
+          return response;
+        }
+        return subsource(url, {}, {}, 122);
+      });
+      const settings: Settings = { subsource: "sk_file_read_key_022", aiostreams: AIO, languages: ["Dutch"], allowMachine: false, hearingImpaired: "include", keepEmbedded: true, readPictures: true };
+      const first = await list(settings, "tt0000722:1:5", playing(filename));
+      expect(first.subtitles).toEqual([]);
+      // Kept a short time, so a list after the read finds what it kept.
+      expect(first.cacheMaxAge).toBe(60);
+      const asked = { filename, imdbId: "tt0000722", language: "dutch" };
+      for (let i = 0; i < 400 && !(await pictureNote(asked)); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(await pictureNote(asked)).toMatchObject({ lines: 24, track: 9 });
+      const second = await list(settings, "tt0000722:1:5", playing(filename));
+      expect(second.subtitles.map((t) => [t.lang, refOfTrack(t)?.slice(0, 2)])).toEqual([["Dutch", "kc"]]);
+      // The switch off, nothing is read: a file without the note stays without it.
+      await list({ ...settings, readPictures: false }, "tt0000722:1:6", playing("Show.S01E06.Read.mkv"));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(await pictureNote({ filename: "Show.S01E06.Read.mkv", imdbId: "tt0000722", language: "dutch" })).toBeUndefined();
+    } finally {
+      readRowsWith();
+    }
+  }, 90000);
+
+  it("reads them too where a source has a subtitle and it doesn't sync, and not where one does", async () => {
+    const { readRowsWith } = await import("../src/pictureText.js");
+    const { pictureNote } = await import("../src/pictureSubs.js");
+    const { picturesFolder } = await import("../src/kept.js");
+    const { rm } = await import("node:fs/promises");
+    await rm(path.join(picturesFolder(), "tt0000723"), { recursive: true, force: true });
+    const segment = (type: number, data: number[]) => [type, data.length >> 8, data.length & 0xff, ...data];
+    const rows = Array.from({ length: 20 }, () => [0, 0x80 | 40, 1, 0, 0]).flat();
+    const shows = Uint8Array.from([
+      ...segment(0x16, [7, 128, 4, 56, 0x10, 0, 1, 0x80, 0, 0, 1, 0, 0, 0, 0, 0, 100, 3, 132]),
+      ...segment(0x14, [0, 0, 1, 235, 128, 128, 255]),
+      ...segment(0x15, [0, 0, 0, 0xc0, 0, 0, rows.length + 4, 0, 40, 0, 20, ...rows]),
+      ...segment(0x80, [])
+    ]);
+    const clears = Uint8Array.from([...segment(0x16, [7, 128, 4, 56, 0x10, 0, 2, 0, 0, 0, 0]), ...segment(0x80, [])]);
+    const lines = Array.from({ length: 24 }, (_, i) => [
+      { start: 10_000 + i * 5000, duration: 0, text: `show ${i}` },
+      { start: 12_000 + i * 5000, duration: 0, text: "clear" }
+    ]).flat();
+    const file = release({ codec: "S_HDMV/PGS", language: "dut", name: "Dutch", lines, encoding: { algo: 3, pack: (data) => (data.toString() === "clear" ? clears : shows) } });
+    readRowsWith(async (_script, read) => read.map(() => ({ text: "Een regel", sure: 0.99 })));
+    const serving = (filename: string, address: string, subtitle: Cue[]) =>
+      sites((url, init) => {
+        if (url.hostname === "aiostreams.example.com") return json({ streams: [{ url: address, behaviorHints: { filename } }] });
+        if (url.hostname === "files.example") {
+          const m = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get("range") ?? "");
+          const from = Number(m?.[1] ?? 0);
+          const to = Math.min(Number(m?.[2] ?? file.length - 1), file.length - 1);
+          const response = new Response(new Uint8Array(file.subarray(from, to + 1)), { status: 206 });
+          Object.defineProperty(response, "url", { value: url.href });
+          return response;
+        }
+        return subsource(url, { dutch: [sub(9931, "Show S01E05 1080p WEB", { downloads: 100, language: "dutch" })] }, { "9931": srt(subtitle) }, 123);
+      });
+    const settings: Settings = { subsource: "sk_file_read_key_023", aiostreams: AIO, languages: ["Dutch"], allowMachine: false, hearingImpaired: "include", keepEmbedded: true, readPictures: true };
+    const asked = (filename: string) => pictureNote({ filename, imdbId: "tt0000723", language: "dutch" });
+    try {
+      // The file has Dutch as pictures and English as text; the source's Dutch subtitle is another episode's lines.
+      const unsynced = "Show.S01E05.Misfit.mkv";
+      await fileWithTrack(unsynced, dialogue(81), { audioLang: "eng", subtitleLangs: ["eng", "dut"], textLangs: ["eng"] });
+      serving(unsynced, "https://files.example/misfit.mkv", dialogue(981));
+      const first = await list(settings, "tt0000723:1:5", playing(unsynced));
+      expect(first.subtitles.map((t) => t.label)).toEqual(["Not synced · BttrSubs"]);
+      // The read runs behind the list, and behind every other test file's work when the whole suite runs.
+      for (let i = 0; i < 400 && !(await asked(unsynced)); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(await asked(unsynced)).toMatchObject({ lines: 24, track: 9 });
+      // The same file's kind with a subtitle that syncs: nothing is read.
+      const synced = "Show.S01E05.Fits.mkv";
+      await fileWithTrack(synced, dialogue(82), { audioLang: "eng", subtitleLangs: ["eng", "dut"], textLangs: ["eng"] });
+      serving(synced, "https://files.example/fits.mkv", dialogue(82));
+      const fits = await list({ ...settings, subsource: "sk_file_read_key_024" }, "tt0000723:1:5", playing(synced));
+      expect(fits.subtitles.map((t) => t.label)).not.toEqual(["Not synced · BttrSubs"]);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(await asked(synced)).toBeUndefined();
+      // A language the file has as text is never read off pictures, synced or not.
+      const text = "Show.S01E05.Text.mkv";
+      await fileWithTrack(text, dialogue(83), { audioLang: "eng", subtitleLangs: ["eng", "dut"], textLangs: ["eng", "dut"] });
+      serving(text, "https://files.example/text.mkv", dialogue(983));
+      await list({ ...settings, subsource: "sk_file_read_key_025" }, "tt0000723:1:5", playing(text));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(await asked(text)).toBeUndefined();
+    } finally {
+      readRowsWith();
+      await (await import("../src/sync.js")).settled();
+    }
+  }, 90000);
 });
 
 describe("a source that answers after the list has gone out", () => {
@@ -2678,4 +2822,96 @@ describe("a link whose AIOStreams instance this server no longer accepts", () =>
     expect(routePath(`/${token.slice(0, -4)}AAAA/configure`)).toBeUndefined();
     forgetStoredSettings();
   });
+});
+
+describe("a listed subtitle that syncs but sits loosely on the file", () => {
+  /** Every other line starts 700 ms after its line of the file: one shift fits it, and half its lines stay off the file's. */
+  const loosely = (lines: Cue[]) => lines.map((c, i) => (i % 2 ? { start: c.start + 700, end: Math.max(c.end, c.start + 1600) } : c));
+  const startsOf = (text: string) => [...text.matchAll(/(\d\d):(\d\d):(\d\d)[,.](\d\d\d?) -->/g)].map((m) => ((Number(m[1]) * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000 + Number(m[4].padEnd(3, "0")));
+  const onFile = (starts: number[], lines: Cue[]) => starts.filter((t) => lines.some((c) => Math.abs(c.start - t) <= 100)).length / starts.length;
+
+  it("gives its place on the list to one ranked after it that sits on the file's lines", async () => {
+    const lines = dialogue(71);
+    sites((url) => subsource(url, { arabic: [sub(9601, "Show.S01E05.Loose.1080p.WEB-TEAM", { downloads: 900 }), sub(9602, "Show S01E05 720p", { downloads: 100 })] }, { "9601": srt(loosely(lines)), "9602": srt(lines) }, 196));
+    await fileWithTrack("Show.S01E05.Loose.1080p.WEB-TEAM.mkv", lines);
+    const settings: Settings = { subsource: "sk_closer_list_key_96", aiostreams: AIO, languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" };
+    const bare = await list(settings, "tt0000796:1:5");
+    expect(bare.subtitles.map(refOfTrack)).toEqual(["ss9601"]);
+    const played = await list(settings, "tt0000796:1:5", playing("Show.S01E05.Loose.1080p.WEB-TEAM.mkv"));
+    expect(played.subtitles.map(refOfTrack)).toEqual(["ss9602"]);
+    expect(played.subtitles[0].label).toBe("Synced · BttrSubs");
+    // The one it took the place of stands behind it.
+    expect(altsOf(played.subtitles[0])[0]).toBe("ss9601");
+    const sent = await realFetch(played.subtitles[0].url.replace("https://sync.example", base));
+    expect(onFile(startsOf(await sent.text()), lines)).toBeGreaterThan(0.95);
+  }, 30000);
+
+  it("is sent as the closer one when the download asks for the one first listed", async () => {
+    const lines = dialogue(73);
+    sites((url) => subsource(url, { arabic: [sub(9611, "Show.S01E05.Asked.1080p.WEB-TEAM", { downloads: 900 }), sub(9612, "Show S01E05 720p", { downloads: 100 })] }, { "9611": srt(loosely(lines)), "9612": srt(lines) }, 197));
+    await fileWithTrack("Show.S01E05.Asked.1080p.WEB-TEAM.mkv", lines);
+    const settings: Settings = { subsource: "sk_closer_sent_key_97", aiostreams: AIO, languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" };
+    const played = await list(settings, "tt0000797:1:5", playing("Show.S01E05.Asked.1080p.WEB-TEAM.mkv"));
+    expect(played.subtitles.map(refOfTrack)).toEqual(["ss9612"]);
+    // A player holding the list from before the search ended asks for the one it names.
+    const first = new URL(played.subtitles[0].url.replace("https://sync.example", base));
+    first.pathname = first.pathname.replace("/ss9612/", "/ss9611/");
+    first.searchParams.delete("alt");
+    const sent = await realFetch(first);
+    expect(sent.status).toBe(200);
+    expect(onFile(startsOf(await sent.text()), lines)).toBeGreaterThan(0.95);
+  }, 30000);
+
+  it("is replaced from what is already here, with nothing more fetched", async () => {
+    const lines = dialogue(77);
+    const hits: string[] = [];
+    sites(
+      (url) => subsource(url, { arabic: [sub(9631, "Show.S01E05.Here.1080p.WEB-TEAM", { downloads: 900 }), sub(9632, "Show S01E05 720p", { downloads: 200 }), sub(9633, "Show S01E05 480p", { downloads: 100 })] }, { "9631": srt(loosely(lines)), "9632": srt(loosely(lines)), "9633": srt(lines) }, 199),
+      hits
+    );
+    await fileWithTrack("Show.S01E05.Here.1080p.WEB-TEAM.mkv", lines);
+    const settings: Settings = { subsource: "sk_closer_here_key_99", aiostreams: AIO, languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" };
+    // The third in rank was downloaded before (as a season's pack is by an earlier episode).
+    const query = new URLSearchParams({ lang: "Arabic", season: "1", episode: "5", vid: "tt0000799:1:5", type: "series", file: "Show.S01E05.Here.1080p.WEB-TEAM.mkv" });
+    expect((await realFetch(`${base}/${seal(settings)}/download/ss9633/subtitle.srt?${query}`)).status).toBe(200);
+    const played = await list(settings, "tt0000799:1:5", playing("Show.S01E05.Here.1080p.WEB-TEAM.mkv"));
+    expect(played.subtitles.map(refOfTrack)).toEqual(["ss9633"]);
+    // The second, not here, was never asked for: the one that was sits on the file's lines.
+    expect(hits.filter((h) => h.includes("/subtitles/9632/download"))).toHaveLength(0);
+  }, 30000);
+
+  it("is the one sent when a search that takes longer than a fetch may finds nothing closer", async () => {
+    const lines = dialogue(79);
+    // The next in rank: as loose, a third of its lines gone, there at once. The one after: slow to download.
+    const other = loosely(lines).filter((_, i) => i % 3 !== 0);
+    const rows = [sub(9651, "Show.S01E05.Slow.1080p.WEB-TEAM", { downloads: 900 }), sub(9652, "Show S01E05 720p", { downloads: 200 }), sub(9653, "Show S01E05 480p", { downloads: 100 })];
+    sites((url) =>
+      url.hostname === "api.subsource.net" && url.pathname.endsWith("/subtitles/9653/download")
+        ? later(4500, () => new Response(srt(loosely(lines))))
+        : subsource(url, { arabic: rows }, { "9651": srt(loosely(lines)), "9652": srt(other) }, 200)
+    );
+    await fileWithTrack("Show.S01E05.Slow.1080p.WEB-TEAM.mkv", lines);
+    const settings: Settings = { subsource: "sk_closer_slow_key_100", aiostreams: AIO, languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" };
+    const played = await list(settings, "tt0000800:1:5", playing("Show.S01E05.Slow.1080p.WEB-TEAM.mkv"));
+    expect(played.subtitles.map(refOfTrack)).toEqual(["ss9651"]);
+    // Asked for while the search is still fetching the slow one: it waits past a fetch's own time,
+    // and is sent itself, not the next in rank in its place.
+    const began = Date.now();
+    const sent = await realFetch(played.subtitles[0].url.replace("https://sync.example", base));
+    expect(sent.status).toBe(200);
+    expect(startsOf(await sent.text())).toHaveLength(lines.length);
+    expect(Date.now() - began).toBeGreaterThan(3200);
+    const { settled } = await import("../src/sync.js");
+    await settled();
+  }, 40000);
+
+  it("keeps its place when nothing ranked after it sits closer", async () => {
+    const lines = dialogue(75);
+    sites((url) => subsource(url, { arabic: [sub(9621, "Show.S01E05.Kept.1080p.WEB-TEAM", { downloads: 900 }), sub(9622, "Show S01E05 720p", { downloads: 100 })] }, { "9621": srt(loosely(lines)), "9622": srt(loosely(lines).map((c) => ({ start: c.start + 2000, end: c.end + 2000 }))) }, 198));
+    await fileWithTrack("Show.S01E05.Kept.1080p.WEB-TEAM.mkv", lines);
+    const settings: Settings = { subsource: "sk_closer_kept_key_98", aiostreams: AIO, languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" };
+    const played = await list(settings, "tt0000798:1:5", playing("Show.S01E05.Kept.1080p.WEB-TEAM.mkv"));
+    expect(played.subtitles.map(refOfTrack)).toEqual(["ss9621"]);
+    expect(altsOf(played.subtitles[0])).toEqual(["ss9622"]);
+  }, 30000);
 });

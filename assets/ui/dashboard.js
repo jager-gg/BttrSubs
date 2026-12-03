@@ -1,5 +1,5 @@
 /*
- * The dashboard: six sections drawn from one data object (window.BTTR, built by dashboardData.ts), and
+ * The dashboard: seven sections drawn from one data object (window.BTTR, built by dashboardData.ts), and
  * every change sent to the server as a POST with the page's CSRF token. After a change, or on Refresh,
  * the page fetches the data again (/dashboard/data) and draws the open section anew.
  */
@@ -28,6 +28,7 @@
     list: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="3"/>',
     link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L12 5.6"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>',
     alert: '<path d="M10.3 4.2 2.8 17.5A2 2 0 0 0 4.5 20.5h15a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4.5M12 17.2h.01"/>',
+    check: '<path d="M4 6.6 5.7 8.3 8.8 5.2M4 12.6l1.7 1.7 3.1-3.1M4 18.6l1.7 1.7 3.1-3.1"/><path d="M12.5 7h7.5M12.5 13h7.5M12.5 19h7.5"/>',
     sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
     refresh: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>',
     moon: '<path d="M20 14.6A8.2 8.2 0 1 1 9.4 4a6.6 6.6 0 0 0 10.6 10.6z"/>',
@@ -212,6 +213,8 @@
     const notes = [];
     if (failing.length) { const [src, k] = failing[0]; problems.push(["warn", `${SRC[src] ?? src} keeps failing: ${k} errors in 24 h, the last ${latest(answeredErrs.filter((e) => e.where === src))}; requests still answered`, "errors"]); }
     else if (answered) notes.push(["quiet", `${answered} source ${answered === 1 ? "hiccup" : "hiccups"} in 24 h, the last ${latest(answeredErrs)}; ${answered === 1 ? "its request" : "all"} still answered`, "errors"]);
+    const toLook = setupOpen().length;
+    if (toLook) notes.push(["quiet", `${toLook} ${toLook === 1 ? "thing" : "things"} to look at in the setup`, "setup"]);
     const level = problems.some(([l]) => l === "bad") ? "bad" : problems.length ? "warn" : requests24 ? "ok" : "quiet";
     const words = { ok: "Smooth as butter.", warn: "Worth a look.", bad: "Something's wrong.", quiet: "All quiet." }[level];
     const mood = { ok: "beam", warn: "half", bad: "clench", quiet: "sleepy" }[level];
@@ -378,6 +381,52 @@
       e.preventDefault();
       show(sorted[idx]);
     });
+  }
+
+  // ---------- setup: what in the setup works against what it is set to do ----------
+  // A finding set aside stays so on this browser, by its id, until it is brought back.
+  const ASIDE_KEY = "bttr-setup-aside";
+  const setAside = () => { try { return new Set(JSON.parse(localStorage.getItem(ASIDE_KEY) ?? "[]")); } catch { return new Set(); } };
+  const keepAside = (ids) => { try { localStorage.setItem(ASIDE_KEY, JSON.stringify([...ids])); } catch {} };
+  const setupOpen = () => { const aside = setAside(); return (D.setup ?? []).filter((f) => !aside.has(f.id)); };
+  const GO = { settings: "Open Settings", configs: "Open Configurations", keys: "Open Keys" };
+  // What is looked at, for the page's foot: said whether or not anything was found.
+  const SETUP_LOOKS = [
+    "The addon's timeout in each AIOStreams against how long a list here can take",
+    "How often a list goes out before its file could be read",
+    "Switches of a configuration that cancel each other",
+    "OpenSubtitles' own key, where machine translations are left out",
+    "The AniDB client, where anime is played",
+    "Keys a source often refuses"
+  ];
+  function setup() {
+    const found = D.setup ?? [];
+    const open = setupOpen();
+    const hidden = found.length - open.length;
+    const row = (f) => `<li class="setup-item ${f.level}">
+        <span class="setup-mark" aria-hidden="true">${icon(f.level === "warn" ? "alert" : "info")}</span>
+        <div class="setup-body">
+          <h2>${esc(f.title)}</h2>
+          <p>${esc(f.found)}</p>
+          <p class="setup-fix"><span class="setup-label">To settle it</span>${esc(f.fix)}</p>
+        </div>
+        <div class="setup-acts">${GO[f.go] ? `<a class="btn small" href="#${f.go}" data-tab="${f.go}">${GO[f.go]}</a>` : ""}<button type="button" class="btn small" data-setup-aside="${esc(f.id)}">Set aside</button></div>
+      </li>`;
+    const body = open.length
+      ? `<p class="err-scope">${n(open.length)} to look at${hidden ? ` · ${n(hidden)} set aside` : ""}</p><ul class="setup-list">${open.map(row).join("")}</ul>`
+      : `<div class="empty"><div class="bubs-spot">${Bubs.full({ mood: "beam", shadow: false })}</div><div><h2>${hidden ? "Nothing left to look at" : "Nothing to change"}</h2><p>${hidden ? `The ${n(hidden)} you set aside ${hidden === 1 ? "is" : "are"} still true of the setup.` : "Nothing in the setup works against what it is set to do."}</p></div></div>`;
+    return `
+      <header class="page-head"><h1 id="h-setup">Setup</h1><p>What in this server's setup, or a configuration's, works against what it is set to do, each with the one change that settles it.</p></header>
+      <div class="block">
+        <div>${body}</div>
+        ${hidden ? `<p class="setup-more"><button type="button" class="btn small" id="setup-back">Bring back the ${n(hidden)} set aside</button></p>` : ""}
+        <details class="more setup-looks"><summary>${icon("chev")}What is looked at</summary><ul>${SETUP_LOOKS.map((l) => `<li>${l}</li>`).join("")}</ul></details>
+      </div>`;
+  }
+  function bindSetup() {
+    const again = () => { syncBadge(); renderPanel("setup"); };
+    for (const button of $$("[data-setup-aside]")) button.addEventListener("click", () => { keepAside(setAside().add(button.dataset.setupAside)); again(); });
+    $("#setup-back")?.addEventListener("click", () => { keepAside(new Set()); again(); });
   }
 
   function overview() {
@@ -662,7 +711,7 @@
     if (a.kind === "download") {
       body += `<div class="block"><h3>The subtitle</h3>${kv([["Language", esc(d.lang)], ["Source", d.source ? `<span class="src">${srcImg(d.source)}${esc(srcLabel(d.source))} <span class="mono">${esc(d.ref)}</span></span>` : undefined], ["Release", breakable(d.release)], ["Listed first", d.listed ? `<span class="mono">${esc(d.listed)}</span>, swapped because it couldn't be fetched` : undefined], ["Fallback", esc(d.fallback)], ["Signs & songs", d.signs ? breakable(d.signs) : undefined], ["Style", d.styled === "file" ? "The file's own subtitle style" : undefined], ["Sent", d.sent ? `${esc(d.sent.format.toUpperCase())}, ${bytes(d.sent.bytes)}${d.sent.gzip ? ", gzipped" : ""} · ${d.sent.kept ? "the player may keep it" : "not kept, asked for again next time"}` : undefined]])}</div>`;
       if (d.timing || d.fit !== undefined) {
-        body += `<div class="block"><h3>How it was timed</h3>${kv([["Timing", esc(d.timing)], ["Against", d.reference ? (d.reference === "speech" ? "The voice (speech)" : `The file's ${esc(d.reference)} track`) : undefined], ["Windows", d.windows ? `${d.windows} measured` : undefined], ["Shift range", d.spread && d.spread[0] !== d.spread[1] ? `${d.spread[0]} to ${d.spread[1]} ms` : undefined], ["Lines moved", d.moved ? n(d.moved) : undefined], ["Snapped", d.snapped ? n(d.snapped) : undefined]])}${d.fit !== undefined ? `<div class="fit" title="How much of the file's own subtitle lines this subtitle covers once timed. A dub's wording differs from the file's lines, so it rarely reaches 100%."><span>Fit</span><div class="tube" style="--v:${d.fit / 100}" role="meter" aria-label="Fit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${d.fit}"><i></i></div><b>${d.fit}%</b></div>` : ""}</div>`;
+        body += `<div class="block"><h3>How it was timed</h3>${kv([["Timing", esc(d.timing)], ["Against", d.reference ? (d.reference === "speech" ? "The voice (speech)" : `The file's ${esc(d.reference)} track`) : undefined], ["Windows", d.windows ? `${d.windows} measured` : undefined], ["Shift range", d.spread && d.spread[0] !== d.spread[1] ? `${d.spread[0]} to ${d.spread[1]} ms` : undefined], ["Lines moved", d.moved ? n(d.moved) : undefined], ["Snapped", d.snapped ? n(d.snapped) : undefined], ["On the file's lines", d.near !== undefined ? `${d.near}% of its lines` : undefined]])}${d.fit !== undefined ? `<div class="fit" title="How much of the file's own subtitle lines this subtitle covers once timed. A dub's wording differs from the file's lines, so it rarely reaches 100%."><span>Fit</span><div class="tube" style="--v:${d.fit / 100}" role="meter" aria-label="Fit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${d.fit}"><i></i></div><b>${d.fit}%</b></div>` : ""}</div>`;
       }
     }
     if (d.file) body += `<div class="block"><h3>The file played</h3>${kv([["Name", `<span class="mono">${breakable(d.file)}</span>`], ["Size", d.size ? bytes(d.size) : undefined], ["Video", d.video ? `<span class="mono">${esc(d.video)}</span>` : undefined]])}</div>`;
@@ -709,7 +758,7 @@
     const row = (c) => {
       const paused = Boolean(state.paused[c.id]);
       const cues = live().filter((a) => a.link === c.id && a.at >= from).map((a) => `<span class="cue ${cueOf(a)}" style="left:${xOf(a.at, from).toFixed(2)}%"></span>`).join("");
-      const flags = [c.allowMachine ? "Machine translations allowed" : "No machine translations", { include: "Hearing-impaired included", exclude: "No hearing-impaired", only: "Hearing-impaired only" }[c.hearingImpaired], c.skipEmbedded ? "Skips languages the file has" : "Lists every language", c.hideUnsynced ? "Synced only" : null, c.keepAss ? "Keeps subtitle styling" : null, c.dropSounds ? "Sound descriptions removed" : null, c.signs ? "Signs & songs with English Dub" : null, c.ownStyle ? "In the file's own style" : null, c.styles ? `${c.styles} ${c.styles === 1 ? "style" : "styles"}` : null].filter(Boolean);
+      const flags = [c.allowMachine ? "Machine translations allowed" : "No machine translations", { include: "Hearing-impaired included", exclude: "No hearing-impaired", only: "Hearing-impaired only" }[c.hearingImpaired], c.skipEmbedded ? (c.textEmbeddedOnly ? "Skips languages the file has as text" : "Skips languages the file has") : "Lists every language", c.hideUnsynced ? "Synced only" : null, c.readPictures ? "Reads picture subtitles" : null, c.keepAss ? "Keeps subtitle styling" : null, c.dropSounds ? "Sound descriptions removed" : null, c.signs ? "Signs & songs with English Dub" : null, c.ownStyle ? "In the file's own style" : null, c.styles ? `${c.styles} ${c.styles === 1 ? "style" : "styles"}` : null].filter(Boolean);
       const name = nameOf(c.id);
       const seen = lastSeenOf(c);
       const testsOnly = !seen && c.lastSeen > 0;
@@ -990,6 +1039,11 @@
     b.hidden = !c;
     b.textContent = c > 99 ? "99+" : `${c}${D.errorsMore ? "+" : ""}`;
     b.setAttribute("aria-label", `${c}${D.errorsMore ? " or more" : ""} errors`);
+    const open = setupOpen().length;
+    const s = $("#setup-badge");
+    s.hidden = !open;
+    s.textContent = String(open);
+    s.setAttribute("aria-label", `${open} to look at in the setup`);
   }
 
   // ---------- settings ----------
@@ -1418,7 +1472,7 @@
   }
 
   // ---------- panels and navigation ----------
-  const RENDER = { overview: [overview, bindOverview], keys: [keys, () => {}], activity: [activity, bindActivity], configs: [configs, bindConfigs], errors: [errors, bindErrors], settings: [settings, bindSettings] };
+  const RENDER = { overview: [overview, bindOverview], keys: [keys, () => {}], activity: [activity, bindActivity], configs: [configs, bindConfigs], errors: [errors, bindErrors], setup: [setup, bindSetup], settings: [settings, bindSettings] };
   // After a redraw, focus goes back to the control that was used, or to what took its place (a page button
   // that turned off hands over to the other), or to the section's heading: never to the top of the page.
   const FOCUS_NEXT = { "#newer": "#older", "#older": "#newer" };
@@ -1561,7 +1615,7 @@
   addEventListener("resize", () => placeMarker(false));
   addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t !== state.tab && RENDER[t]) go(t); });
 
-  // Number keys 1 to 6 open the sections in sidebar order, unless you're typing in a field.
+  // Number keys 1 to 7 open the sections in sidebar order, unless you're typing in a field.
   const ORDER = $$(".tabs .tab").map((t) => t.dataset.tab);
   $$(".tabs .tab").forEach((t, i) => { t.setAttribute("aria-keyshortcuts", String(i + 1)); t.title = `${($(".word-long", t) ?? $(".tab-word", t)).textContent.trim()} (${i + 1})`; });
   document.addEventListener("keydown", (e) => {
@@ -1593,7 +1647,7 @@
   function paintPrefs() {
     const k = keysOn(), m = reduce, own = pref("bttr-motion");
     $("#pref-keys").checked = k;
-    $("#pref-keys-note").textContent = k ? "On: 1–6, / and ? work anywhere outside a field." : "Off: keys only type into fields; this list opens from the footer.";
+    $("#pref-keys-note").textContent = k ? "On: 1–7, / and ? work anywhere outside a field." : "Off: keys only type into fields; this list opens from the footer.";
     for (const [box, note] of [["#pref-motion", "#pref-motion-note"], ["#dev-motion", "#dev-motion-note"]]) {
       if (!$(box)) continue;
       $(box).checked = m;

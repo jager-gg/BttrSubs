@@ -47,6 +47,30 @@ function sites(handle: Handler, hits: string[] = []) {
   return hits;
 }
 
+describe("a search SubDL refuses", () => {
+  it("is noted with what was asked, the key's calls up to it, the answer's limit headers and what SubDL said, never the key", async () => {
+    const { subdlSubtitles } = await import("../src/sources.js");
+    const said: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line: unknown) => void said.push(String(line)));
+    sites((url) =>
+      url.hostname === "api.subdl.com"
+        ? new Response(JSON.stringify({ status: false, error: "Too many requests for sd_refused_key_77" }), { status: 429, headers: { "retry-after": "2", "x-ratelimit-remaining": "0", "content-type": "application/json" } })
+        : undefined
+    );
+    expect(await subdlSubtitles("sd_refused_key_77", { type: "series", id: "tt0000957:3:18", imdbId: "tt0000957", season: 3, episode: 18 }, ["Arabic", "English"])).toEqual([]);
+    const line = said.find((l) => l.startsWith("subdl: search failed")) ?? "";
+    expect(line).toContain("HTTP 429 for tt0000957 S3E18 in ");
+    expect(line).toContain("this key's calls up to it: 1 in 1 s, 1 in 10 s, 1 in a minute, 1 in an hour, 1 in a day");
+    expect(line).toContain("retry-after: 2");
+    expect(line).toContain("x-ratelimit-remaining: 0");
+    expect(line).toContain("SubDL said: ");
+    expect(line).toContain("Too many requests for [key]");
+    expect(line).not.toContain("sd_refused_key_77");
+    expect(line).not.toContain("api_key");
+    vi.restoreAllMocks();
+  });
+});
+
 describe("SubDL's languages", () => {
   it("names a row by SubDL's whole code: Brazilian and plain Portuguese, Chinese in either script", async () => {
     const { subdlSubtitles } = await import("../src/sources.js");

@@ -5,6 +5,7 @@ BttrSubs is licensed under AGPL-3.0 (see [LICENSE](LICENSE)). It ships, or uses,
 | What | Where | License |
 |---|---|---|
 | [Silero VAD](https://github.com/snakers4/silero-vad), the speech detection model | `assets/silero_vad.onnx` | MIT: [licenses/silero-vad-MIT.txt](licenses/silero-vad-MIT.txt) |
+| [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) PP-OCRv5 mobile line recognition for Latin scripts, as converted to ONNX by [RapidOCR](https://github.com/RapidAI/RapidOCR) (`latin_PP-OCRv5_rec_mobile.onnx`, release v3.10.0, SHA-256 `b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a`), and its character list, taken from the model's own metadata | `assets/ocr/latin.onnx`, `assets/ocr/latin.txt` | Apache-2.0: [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) |
 | [Bodoni Moda](https://github.com/indestructible-type/Bodoni), [Big Shoulders](https://github.com/xotypeco/big_shoulders) and [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), the pages' fonts (Latin subsets) | `assets/ui/fonts/` | SIL OFL 1.1: [licenses/fonts-OFL-1.1.txt](licenses/fonts-OFL-1.1.txt) |
 | [FFmpeg](https://ffmpeg.org/download.html) 8.1.2 (`ffmpeg`, `ffprobe`), static builds from [wader/static-ffmpeg](https://github.com/wader/static-ffmpeg) | the Docker image only | GPL-3.0-or-later |
 | npm packages: Express, ONNX Runtime for Node, adm-zip, cors, xz-decompress, dotenv, and what they depend on | the Docker image's `node_modules` | MIT; dotenv BSD-2-Clause |

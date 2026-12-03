@@ -149,6 +149,15 @@ async function fetchSource(ref: string, keys: SourceKeys): Promise<Buffer> {
 
 const downloadFile = (ref: string) => path.join(cachePath("downloads"), `${cacheName(ref)}.bin`);
 
+/**
+ * When a fetch that starts now must have answered by: its own time from the moment it starts, inside
+ * the request's budget. Counted from the start of the fetch, not of the request: whatever the request
+ * waited for first isn't taken out of it, or a subtitle already on disk would count as not fetched.
+ */
+export function fetchUntil(budgetEnds: number, waitMs: number, now = Date.now()): number {
+  return Math.min(budgetEnds, now + waitMs);
+}
+
 /** Whether this subtitle was downloaded already, so getting it again costs its source nothing. */
 export function isDownloaded(ref: string): Promise<boolean> {
   return exists(downloadFile(ref));

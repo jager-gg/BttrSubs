@@ -831,6 +831,7 @@ export function namesOnlyAnotherSeason(name: string, request: StremioSubtitleReq
 
 /** What decides between two fitting subtitles, most important first. Higher is better for each. */
 const RANKING: Array<(subtitle: RankedSubtitle) => number> = [
+  (s) => Number(!s.fromPictures), // a subtitle someone made before one read off pictures by a recogniser
   (s) => s.dubtitleScore, // the dub tag
   (s) => Number(!s.machine), // a person's (or unknown) before a machine's, when machine translations are allowed
   (s) => Number(!s.otherSeason), // a name with this season before one that only gives another (see filterAndRankDubtitles)

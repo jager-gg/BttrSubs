@@ -735,7 +735,9 @@ async function crossJobs(): Promise<{ jobs: CrossJob[]; readings: Map<string, Fi
   const readings = new Map<string, FileAnchors>();
   for (const name of (await readdir(path.join(dataDir, "anchors"))).filter((n) => n.endsWith(".json")).sort()) {
     const found = await readJson<FileAnchors>(path.join(dataDir, "anchors", name));
-    if (found?.filename) readings.set(found.filename, found);
+    // Only a reading kept under its own name: one kept for another name (a link that served another
+    // release) is found again by neither a shard nor a sync.
+    if (found?.filename && name === `${cacheKey({ kind: "file-anchors", filename: found.filename })}.json`) readings.set(found.filename, found);
   }
   const names = (await readdir(path.join(dataDir, "subtitles"))).sort();
   const subtitles = names.filter((n) => parseStem(n));

@@ -10,6 +10,7 @@
  * Only the format is used here (the Matroska and EBML specifications). Files without that index, or
  * whose index has no subtitle entries (other muxers, MP4), return undefined and are read the usual way.
  */
+import { inflateSync } from "node:zlib";
 import { checkHost, fetchFile, noteRead, noteReadOk, noteRefusal } from "./reads.js";
 
 /** A subtitle track as the Tracks element describes it. */
@@ -28,6 +29,12 @@ export interface MkvTrack {
   default: boolean;
   /** An ASS or SSA track's own script header (CodecPrivate: its Script Info and styles), as text. */
   assHeader?: string;
+  /**
+   * How the track's blocks are packed (its ContentCompression): "zlib", "strip" (the bytes left off the
+   * front of every block, `stripped`), or "other" for a packing not undone here. Unset: as they are.
+   */
+  packing?: "zlib" | "strip" | "other";
+  stripped?: Uint8Array;
 }
 
 export interface MkvTiming {
@@ -68,7 +75,17 @@ export const ID = {
   CueTrack: 0xf7,
   CueDuration: 0xb2,
   CueClusterPosition: 0xf1,
-  Cluster: 0x1f43b675
+  CueRelativePosition: 0xf0,
+  Cluster: 0x1f43b675,
+  BlockGroup: 0xa0,
+  Block: 0xa1,
+  SimpleBlock: 0xa3,
+  ContentEncodings: 0x6d80,
+  ContentEncoding: 0x6240,
+  ContentCompression: 0x5034,
+  ContentCompAlgo: 0x4254,
+  ContentCompSettings: 0x4255,
+  ContentEncryption: 0x5035
 } as const;
 
 /**
@@ -165,12 +182,127 @@ function parseTracks(buf: Uint8Array, tracks: Element): MkvTrack[] {
         else if (f.id === ID.FlagForced) track.forced = uint(buf, f) === 1;
         else if (f.id === ID.FlagDefault) track.default = uint(buf, f) === 1;
         else if (f.id === ID.CodecPrivate) header = f;
+        else if (f.id === ID.ContentEncodings) Object.assign(track, packingOf(buf, f));
       }
       if (bcp47 && (track.language === "und" || track.language === "eng")) track.language = bcp47.split("-")[0];
       // Its styles, for subtitles sent in the file's own style (an ASS header runs to a few KB).
       if (header && ASS_CODECS.test(track.codec) && !header.cut && header.end - header.start <= 256 * 1024) track.assHeader = text(buf, header);
       return track;
     });
+}
+
+/** How a track's blocks are packed, from its ContentEncodings: one compression is undone, anything more isn't. */
+function packingOf(buf: Uint8Array, encodings: Element): Pick<MkvTrack, "packing" | "stripped"> {
+  const list = children(buf, encodings.start, encodings.end).filter((e) => e.id === ID.ContentEncoding);
+  if (list.length !== 1) return list.length ? { packing: "other" } : {};
+  const parts = children(buf, list[0].start, list[0].end);
+  if (parts.some((e) => e.id === ID.ContentEncryption)) return { packing: "other" };
+  const compression = parts.find((e) => e.id === ID.ContentCompression);
+  if (!compression) return {};
+  const fields = children(buf, compression.start, compression.end);
+  const algo = fields.find((e) => e.id === ID.ContentCompAlgo);
+  const settings = fields.find((e) => e.id === ID.ContentCompSettings);
+  // ContentCompAlgo: 0 zlib (the default when it isn't written), 3 header stripping.
+  const kind = algo ? uint(buf, algo) : 0;
+  if (kind === 0) return { packing: "zlib" };
+  if (kind === 3) return { packing: "strip", stripped: settings ? buf.slice(settings.start, settings.end) : new Uint8Array() };
+  return { packing: "other" };
+}
+
+/** A block's data as the track's codec wrote it: its packing undone, never past `limit` bytes. Undefined when it can't be. */
+export function unpacked(data: Uint8Array, track: Pick<MkvTrack, "packing" | "stripped">, limit: number): Uint8Array | undefined {
+  if (!track.packing) return data.length <= limit ? data : undefined;
+  if (track.packing === "strip") {
+    const head = track.stripped ?? new Uint8Array();
+    if (head.length + data.length > limit) return undefined;
+    const out = new Uint8Array(head.length + data.length);
+    out.set(head);
+    out.set(data, head.length);
+    return out;
+  }
+  if (track.packing !== "zlib") return undefined;
+  try {
+    return inflateSync(data, { maxOutputLength: limit });
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where a subtitle block is: its line's start in ms, and the byte in the file where its cluster's data offset points. */
+export interface BlockPlace {
+  start: number;
+  /** The cluster's place in the file. */
+  cluster: number;
+  /** The block's place inside the cluster's data (CueRelativePosition); unset when the index doesn't say. */
+  inCluster?: number;
+}
+
+/** Where each block of one track is, from the Cues, in time order. `segmentStart`: where the Segment's data begins. */
+export function parsePlaces(buf: Uint8Array, scaleNs: number, track: number, segmentStart: number): BlockPlace[] {
+  const out: BlockPlace[] = [];
+  for (const point of children(buf, 0, buf.length)) {
+    if (point.id !== ID.CuePoint) continue;
+    let time: number | undefined;
+    const found: Array<{ cluster?: number; inCluster?: number }> = [];
+    for (const f of children(buf, point.start, point.end)) {
+      if (f.id === ID.CueTime) time = uint(buf, f);
+      else if (f.id === ID.CueTrackPositions) {
+        let mine = false;
+        const place: { cluster?: number; inCluster?: number } = {};
+        for (const g of children(buf, f.start, f.end)) {
+          if (g.id === ID.CueTrack) mine = uint(buf, g) === track;
+          else if (g.id === ID.CueClusterPosition) place.cluster = uint(buf, g);
+          else if (g.id === ID.CueRelativePosition) place.inCluster = uint(buf, g);
+        }
+        if (mine) found.push(place);
+      }
+    }
+    if (time === undefined) continue;
+    for (const place of found) {
+      if (place.cluster === undefined) continue;
+      out.push({ start: Math.round((time * scaleNs) / 1e6), cluster: segmentStart + place.cluster, ...(place.inCluster !== undefined ? { inCluster: place.inCluster } : {}) });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * A cluster's own header (its ID and size) is 5 to 12 bytes, so the block a place names starts at
+ * cluster + inCluster + 5 to + 12. A read from the earliest of those finds it at one of eight offsets:
+ * the one where a Block of this track begins.
+ */
+export const CLUSTER_HEAD_MIN = 5;
+const CLUSTER_HEAD_SPAN = 8;
+
+/**
+ * The block of `track` in bytes read from a place's earliest start (see CLUSTER_HEAD_MIN): where its
+ * data runs in `buf` (`to` may lie past what was read: then that much is still to read). Undefined
+ * when no block of the track begins there.
+ */
+export function blockIn(buf: Uint8Array, track: number): { from: number; to: number } | undefined {
+  for (let at = 0; at < CLUSTER_HEAD_SPAN; at++) {
+    const id = buf[at];
+    if (id !== ID.BlockGroup && id !== ID.SimpleBlock) continue;
+    const size = vint(buf, at + 1, false);
+    if (!size || size.unknown || size.value < 4) continue;
+    let from = at + 1 + size.length;
+    let to = from + size.value;
+    if (id === ID.BlockGroup) {
+      // The Block comes first in its group.
+      if (buf[from] !== ID.Block) continue;
+      const inner = vint(buf, from + 1, false);
+      if (!inner || inner.unknown || from + 1 + inner.length + inner.value > to) continue;
+      from += 1 + inner.length;
+      to = from + inner.value;
+    }
+    const number = vint(buf, from, false);
+    if (!number || number.value !== track) continue;
+    // After the track number: the block's time (2 bytes) and its flags (1); a laced block isn't a subtitle's.
+    const flags = buf[from + number.length + 2];
+    if (flags === undefined || flags & 0x06) continue;
+    return { from: from + number.length + 3, to };
+  }
+  return undefined;
 }
 
 /** Each subtitle track's lines from the Cues: CueTime is the line's start, CueDuration its length. */

@@ -97,6 +97,8 @@ export interface ActivityDetail {
   /** How well the timing fits the file: the median share over the windows it was measured in, 0 to 100. */
   fit?: number;
   windows?: number;
+  /** The share of its lines that start on a line of the file's track as sent, 0 to 100 (SyncResult.near). */
+  near?: number;
   /** A fallback sent instead, because the listed one didn't sync to the file. */
   fallback?: string;
   /** The playing file's whole name and size in bytes, and the video it is ("tt0000001:1:2"). */
@@ -436,6 +438,13 @@ const minutes = new Map<string, { minute: number; calls: number }>();
 /** The anonymous id of a key: the service and a short hash, never the key. */
 export function keyId(service: string, key: string): string {
   return `${service}:${createHash("sha256").update(key).digest("hex").slice(0, 6)}`;
+}
+
+/** How many calls were made with a key in the last `ms`, the one just noted included (noteKeyCall). */
+export function keyCallsWithin(service: string, key: string | undefined, ms: number): number {
+  if (!key) return 0;
+  const now = Date.now();
+  return (recentCalls[keyId(service, key)] ?? []).filter((t) => now - t < ms).length;
 }
 
 /**

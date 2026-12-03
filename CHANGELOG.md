@@ -2,6 +2,15 @@
 
 Each version is a tag (`v1.0.0`) with an image on GitHub's registry (`ghcr.io/jager-gg/bttrsubs:1.0.0`, `:1.0`, `:1` and `:latest`). Versions follow [semantic versioning](https://semver.org): a major version can need a step when upgrading, and its section says which.
 
+## [1.6.0]
+
+Subtitles sit closer on your file, picture subtitles can be read as text, and the dashboard checks your setup. Nothing to do when upgrading.
+
+- **The closest subtitle:** when the best-ranked subtitle syncs but sits loosely on your file, the ones ranked after it are tried and the closest takes its place. What fitted is remembered for the season and tried first.
+- **Picture subtitles as text:** with "Read picture subtitles when nothing else fits" on, a language your file has only as picture subtitles (PGS) is read into text when no subtitle syncs for it. Read once in the background, listed from the next time you open the file. Languages written in Latin letters. Off unless you turn it on.
+- **Don't count picture subtitles:** a new switch for "Skip languages the file already has". On, a language the file has only as picture subtitles is still listed, so you get a text subtitle for it.
+- **Setup:** a new dashboard section that names what in your setup works against what it is set to do, with the change that settles it: an addon timeout in AIOStreams too short, files that open too late for their first list, switches that cancel each other, a missing OpenSubtitles key or AniDB client, a key often refused. A badge counts what there is to look at. It takes number key `6`; Settings moves to `7`.
+
 ## [1.5.0]
 
 More subtitles sync. Nothing to do when upgrading.

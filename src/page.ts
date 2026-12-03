@@ -103,6 +103,8 @@ export function setupState(current: Settings | undefined, instanceGone = false) 
           languages: current.languages,
           allowMachine: Boolean(current.allowMachine),
           skipEmbedded: current.keepEmbedded !== true,
+          textEmbeddedOnly: current.textEmbeddedOnly === true,
+          readPictures: current.readPictures === true,
           hideUnsynced: current.hideUnsynced === true,
           keepAss: current.keepAss === true,
           dropSounds: current.dropSounds === true,

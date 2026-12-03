@@ -720,6 +720,11 @@ describe("languages the file already has", () => {
     expect(fullSubtitleLanguages([{ index: 1, codec_type: "audio", codec_name: "aac", tags: { language: "eng" } }])).toEqual([]);
   });
 
+  it("counts the text tracks alone when asked", async () => {
+    const { fullSubtitleLanguages } = await import("../src/sync.js");
+    expect(fullSubtitleLanguages([sub(2, "eng", "subrip"), sub(3, "ara", "ass"), sub(4, "ger", "hdmv_pgs_subtitle"), sub(5, "ita", "dvd_subtitle"), sub(6, "eng", "hdmv_pgs_subtitle")], true)).toEqual(["eng", "ara"]);
+  });
+
   it("skips them by default, links made before the option included, and lists them when asked", async () => {
     const { profileFromSettings, openSettings, sealSettings } = await import("../src/profile.js");
     const base = { subsource: "sk_friends_own_key_1234", languages: ["English", "Arabic"], allowMachine: false, hearingImpaired: "include" as const };
@@ -728,5 +733,8 @@ describe("languages the file already has", () => {
     expect(old.keepEmbedded).toBeUndefined();
     expect(profileFromSettings(old, "t").skipEmbedded).toBe(true);
     expect(profileFromSettings({ ...base, keepEmbedded: true }, "t").skipEmbedded).toBe(false);
+    // Picture subtitles count unless the link says they don't.
+    expect(profileFromSettings(old, "t").textEmbeddedOnly).toBe(false);
+    expect(profileFromSettings({ ...base, textEmbeddedOnly: true }, "t").textEmbeddedOnly).toBe(true);
   });
 });

@@ -54,7 +54,7 @@ async function play(record: FileAnchors) {
       const starts = srtStarts(await readFile(served, "utf8"));
       return sorted.filter((l, i) => Math.abs(starts[i] - l.truth) <= ms).length / sorted.length;
     };
-    return { run, within, name: path.basename(file) };
+    return { run, within, key, name: path.basename(file) };
   };
   /** Lines kept for the file as an earlier run keeps them (KeptLines in src/sync.ts). */
   const keep = async (kind: "voiced" | "fitting", source: string, lines: SubLine[]) => {
@@ -136,7 +136,11 @@ describe("a file whose own track is off its voices", () => {
     const translation = await p.subtitle(otherCut(), "Arabic");
     const before = await translation.run();
     expect(before?.reference).not.toBe("voiced");
+    // How it sits on the track is known until the voices show the track to be off them.
+    expect(before?.near).toBeGreaterThan(0);
+    expect(await sync.knownNear(translation.key)).toBe(before?.near);
     expect((await (await p.subtitle(faithful(ep.lines), "English")).run())?.overTrack).toBe(true);
+    expect(await sync.knownNear(translation.key)).toBeUndefined();
     const after = await translation.run();
     expect(after?.reference).toBe("voiced");
     expect(await translation.within(after!.file, 300)).toBeGreaterThan(0.9);

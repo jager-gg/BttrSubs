@@ -238,6 +238,8 @@ function draft(input: ConfigureInput, addons: Addon[], current?: Settings, style
     allowMachine: input.allowMachine === true,
     hearingImpaired: (input.hearingImpaired as Settings["hearingImpaired"]) ?? "include",
     ...(input.keepEmbedded === true ? { keepEmbedded: true } : {}),
+    ...(input.textEmbeddedOnly === true ? { textEmbeddedOnly: true } : {}),
+    ...(input.readPictures === true ? { readPictures: true } : {}),
     ...(input.hideUnsynced === true ? { hideUnsynced: true } : {}),
     // Kept only when more than one: one is what a link without it means.
     ...(input.perLanguage !== undefined && input.perLanguage !== 1 ? { perLanguage: input.perLanguage as number } : {}),

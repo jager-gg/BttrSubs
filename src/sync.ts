@@ -2223,6 +2223,8 @@ const LISTED_FACTS_MS = 30 * 60 * 1000;
 /** The playing file's tracks as AIOStreams' record gives them: the languages of its full subtitles, audio languages, length. */
 export interface ListedFacts {
   ownLangs: string[];
+  /** Those of them the file has as text, not only as pictures (PGS, VobSub). */
+  ownTextLangs: string[];
   audioLangs: string[];
   duration?: number;
 }
@@ -2242,10 +2244,12 @@ export function factsOfListed(streamData: unknown): ListedFacts | undefined {
   const tracks = (value: unknown): Track[] => (Array.isArray(value) ? value.filter((t): t is Track => typeof t === "object" && t !== null) : []);
   const code = (lang: unknown) => (typeof lang === "string" ? languageCode(lang) : undefined);
   const full = (t: Track) => typeof t.codec === "string" && (TEXT_CODECS.test(t.codec.toLowerCase()) || IMAGE_CODECS.test(t.codec.toLowerCase())) && t.forced !== true && !/sign|song|forced/i.test(typeof t.title === "string" ? t.title : "");
-  const ownLangs = [...new Set(tracks(parsed.subtitleTracks).filter(full).map((t) => code(t.lang)).filter((c): c is string => Boolean(c)))];
+  const langsOf = (list: Track[]) => [...new Set(list.map((t) => code(t.lang)).filter((c): c is string => Boolean(c)))];
+  const ownLangs = langsOf(tracks(parsed.subtitleTracks).filter(full));
+  const ownTextLangs = langsOf(tracks(parsed.subtitleTracks).filter((t) => full(t) && TEXT_CODECS.test((t.codec as string).toLowerCase())));
   const audioLangs = tracks(parsed.audioTracks).map((t) => code(t.lang) ?? "und");
   const duration = typeof data!.duration === "number" && data!.duration > 0 ? data!.duration : undefined;
-  return { ownLangs, audioLangs, ...(duration ? { duration } : {}) };
+  return { ownLangs, ownTextLangs, audioLangs, ...(duration ? { duration } : {}) };
 }
 
 /**
@@ -2482,6 +2486,8 @@ interface Probe {
   audioLang?: string;
   /** Languages of the file's full subtitle tracks (see fullSubtitleLanguages). */
   languages: string[];
+  /** Those of them the file has as text. */
+  textLanguages: string[];
   /** Bits per second over the whole file, when the header says. */
   bitrate?: number;
 }
@@ -2493,12 +2499,13 @@ type ProbedStream = { index: number; codec_type?: string; codec_name?: string; t
 
 /**
  * Languages the file already has full subtitles in, as tagged ("ara", "eng"): text tracks and
- * picture ones (PGS, VobSub) alike, not signs, songs or forced lines.
+ * picture ones (PGS, VobSub) alike, not signs, songs or forced lines. With textOnly, the text
+ * tracks' alone.
  */
-export function fullSubtitleLanguages(streams: ProbedStream[]): string[] {
+export function fullSubtitleLanguages(streams: ProbedStream[], textOnly = false): string[] {
   const signs = (s: ProbedStream) => /sign|song|forced/i.test(s.tags?.title ?? "") || Boolean(s.disposition?.forced);
   const tags = streams
-    .filter((s) => s.codec_type === "subtitle" && (TEXT_CODECS.test(s.codec_name ?? "") || IMAGE_CODECS.test(s.codec_name ?? "")) && !signs(s))
+    .filter((s) => s.codec_type === "subtitle" && (TEXT_CODECS.test(s.codec_name ?? "") || (!textOnly && IMAGE_CODECS.test(s.codec_name ?? ""))) && !signs(s))
     .map((s) => (s.tags?.language ?? "").toLowerCase())
     .filter((l) => l && l !== "und");
   return [...new Set(tags)];
@@ -2681,7 +2688,8 @@ async function probe(url: string, listed?: number): Promise<Probe> {
     ...(Object.keys(trackLangs).length ? { trackLangs } : {}),
     audio,
     ...(audioLang ? { audioLang } : {}),
-    languages: fullSubtitleLanguages(json.streams ?? [])
+    languages: fullSubtitleLanguages(json.streams ?? []),
+    textLanguages: fullSubtitleLanguages(json.streams ?? [], true)
   };
 }
 
@@ -2914,6 +2922,8 @@ export interface FileAnchors {
   subtitleLangs?: string[];
   /** Set where subtitleLangs counts picture tracks too: a record without it knows the text ones only. */
   pictureLangs?: true;
+  /** Those of subtitleLangs the file has as text; unknown on a record that counts picture tracks and was kept without it. */
+  textLangs?: string[];
 }
 
 /**
@@ -3180,7 +3190,7 @@ export function notListed(filename: string): boolean {
  * AIOStreams is asked once, with no asking again later, and a file it doesn't list isn't marked as
  * unlisted (that would label the next list's tracks unsynced).
  */
-async function resolvePlayback(aiostreamsUrl: string, videoId: string, type: string, filename: string, background = false): Promise<string> {
+export async function resolvePlayback(aiostreamsUrl: string, videoId: string, type: string, filename: string, background = false): Promise<string> {
   const key = playKey(aiostreamsUrl, filename);
   const known = playbackUrls.get(key);
   if (known && Date.now() - known.at < PLAYBACK_KEPT_MS) {
@@ -3247,15 +3257,17 @@ export function headerUnderWay(filename: string): Promise<unknown> | undefined {
  * play's list can already leave out the languages the file has (see embeddedLanguages).
  */
 const headerLanguageJobs = new Map<string, Promise<string[] | undefined>>();
+/** The same read's text tracks alone. */
+const headerTextLanguageJobs = new Map<string, Promise<string[] | undefined>>();
 /** The languages of a Matroska file's audio tracks, from the same read (see hasEnglishVoices). */
 const headerAudioJobs = new Map<string, Promise<string[] | undefined>>();
 
 /** Matroska's codec ids for picture subtitles (Blu-ray PGS, DVD VobSub). */
 const MKV_PICTURE_CODECS = new Set(["S_HDMV/PGS", "S_VOBSUB"]);
 
-/** The languages of a Matroska file's full subtitle tracks, text and picture: not signs, songs or forced lines, as tagged. */
-export function mkvSubtitleLanguages(tracks: MkvTrack[]): string[] {
-  const full = tracks.filter((t) => t.type === "subtitle" && (isTextCodec(t.codec) || MKV_PICTURE_CODECS.has(t.codec)) && !t.forced && !/sign|song|forced/i.test(t.name));
+/** The languages of a Matroska file's full subtitle tracks, text and picture (text alone with textOnly): not signs, songs or forced lines, as tagged. */
+export function mkvSubtitleLanguages(tracks: MkvTrack[], textOnly = false): string[] {
+  const full = tracks.filter((t) => t.type === "subtitle" && (isTextCodec(t.codec) || (!textOnly && MKV_PICTURE_CODECS.has(t.codec))) && !t.forced && !/sign|song|forced/i.test(t.name));
   return [...new Set(full.map((t) => t.language.toLowerCase()).filter((l) => l && l !== "und"))];
 }
 
@@ -3283,7 +3295,8 @@ function probeFile(aiostreamsUrl: string, videoId: string, type: string, filenam
       const opened = Date.now() - started;
       if (!headerLanguageJobs.has(filename)) {
         headerLanguageJobs.set(filename, head.then((h) => (h ? mkvSubtitleLanguages(h.tracks) : undefined)));
-        setTimeout(() => headerLanguageJobs.delete(filename), 30 * 60 * 1000).unref();
+        headerTextLanguageJobs.set(filename, head.then((h) => (h ? mkvSubtitleLanguages(h.tracks, true) : undefined)));
+        setTimeout(() => (headerLanguageJobs.delete(filename), headerTextLanguageJobs.delete(filename)), 30 * 60 * 1000).unref();
       }
       const probed = await probe(url, Number(fileSize(filename)) || undefined);
       // Where a first play's wait goes: finding and opening the stream (a debrid addon can take seconds
@@ -3291,7 +3304,7 @@ function probeFile(aiostreamsUrl: string, videoId: string, type: string, filenam
       const listsMs = listTimes.get(filename)?.ms;
       console.log(`sync: ${filename}: stream found and opened in ${opened} ms${listsMs === undefined ? "" : ` (${Math.min(listsMs, opened)} ms of it AIOStreams' lists, the rest opening its link)`}, header read in ${Date.now() - started - opened} ms`);
       if ((probed.track === undefined && (probed.audio === undefined || !SPEECH_SYNC)) || !probed.duration) {
-        const none: FileAnchors = { filename, duration: probed.duration, windows: [], speechChecked: true, subtitleLangs: probed.languages, pictureLangs: true };
+        const none: FileAnchors = { filename, duration: probed.duration, windows: [], speechChecked: true, subtitleLangs: probed.languages, pictureLangs: true, textLangs: probed.textLanguages };
         await mkdir(cachePath("anchors"), { recursive: true });
         await writeFile(anchorsFile(filename), JSON.stringify(none));
         count("sync.noSubtitles");
@@ -3385,58 +3398,66 @@ export function startFileHash(aiostreamsUrl: string, videoId: string, type: stri
 }
 
 /**
- * Languages the playing file already has full subtitles in, from earlier reads of it, a header
+ * Languages the playing file already has full subtitles in (with textOnly: as text, so a language
+ * it has only as pictures isn't among them), from earlier reads of it, a header
  * read that has finished (fileHasSubtitles starts one on a first play), or the quick read of a
  * Matroska file's first part, waited on for at most waitMs. Undefined when not known in time.
  * A reading kept without its picture tracks' languages is filled in by one read of the file's first
  * part (completeLanguages), waited on for at most LANGUAGE_REFILL_WAIT_MS of waitMs, else from
  * AIOStreams' record of the file, where a lookup found one.
  */
-export async function embeddedLanguages(filename: string, waitMs = 0): Promise<string[] | undefined> {
+export async function embeddedLanguages(filename: string, waitMs = 0, textOnly = false): Promise<string[] | undefined> {
   try {
     const found = JSON.parse(await readFile(anchorsFile(filename), "utf8")) as FileAnchors;
     if (Array.isArray(found.subtitleLangs)) {
-      if (found.pictureLangs) return found.subtitleLangs;
+      // A reading kept before picture tracks counted knows the text tracks' languages only.
+      if (textOnly && (Array.isArray(found.textLangs) || !found.pictureLangs)) return found.textLangs ?? found.subtitleLangs;
+      if (!textOnly && found.pictureLangs) return found.subtitleLangs;
       const refill = languageRefills.get(filename);
       const wait = Math.min(waitMs, LANGUAGE_REFILL_WAIT_MS);
       const read = refill ? await Promise.race([refill, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), wait).unref())]) : undefined;
-      return read ?? [...new Set([...found.subtitleLangs, ...(listedFactsOf(filename)?.ownLangs ?? [])])];
+      if (textOnly) return read?.text ?? listedFactsOf(filename)?.ownTextLangs;
+      return read?.all ?? [...new Set([...found.subtitleLangs, ...(listedFactsOf(filename)?.ownLangs ?? [])])];
     }
   } catch {}
   const job = probeJobs.get(filename);
   // A header read that's already done.
   const probed = job ? await Promise.race([job, Promise.resolve(undefined)]) : undefined;
-  if (probed) return probed.languages;
-  const quick = headerLanguageJobs.get(filename);
+  if (probed) return textOnly ? probed.textLanguages : probed.languages;
+  const quick = (textOnly ? headerTextLanguageJobs : headerLanguageJobs).get(filename);
   const read = quick ? await Promise.race([quick, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), waitMs).unref())]) : undefined;
   // Not read in time: AIOStreams' record of the file, where a lookup found one (listedFacts).
-  return read ?? listedFactsOf(filename)?.ownLangs;
+  return read ?? (textOnly ? listedFactsOf(filename)?.ownTextLangs : listedFactsOf(filename)?.ownLangs);
 }
 
 /** The most of a list's wait given to completing a kept reading's languages (completeLanguages). */
 const LANGUAGE_REFILL_WAIT_MS = 3000;
-const languageRefills = new Map<string, Promise<string[] | undefined>>();
+const languageRefills = new Map<string, Promise<{ all: string[]; text: string[] } | undefined>>();
 
 /**
- * Completes a kept reading whose languages are its text tracks' only (no `pictureLangs`): the
- * file's first part is read once, its picture tracks' languages added, and the reading marked, so
+ * Completes a kept reading whose languages are its text tracks' only (no `pictureLangs`), or, with
+ * textOnly, one that counts picture tracks and doesn't say which languages are text (no `textLangs`): the
+ * file's first part is read once, both sets written, and the reading marked, so
  * "Skip languages the file already has" knows them from then on. Asked for by a list, which waits
  * a little for it (embeddedLanguages); AIOStreams is asked once, as for any read nobody waits on.
  * A file that isn't Matroska, or can't be read now, is left as it is and tried again later.
  */
-export function completeLanguages(aiostreamsUrl: string, videoId: string, type: string, filename: string): void {
+export function completeLanguages(aiostreamsUrl: string, videoId: string, type: string, filename: string, textOnly = false): void {
   if (languageRefills.has(filename)) return;
   const job = (async () => {
     const kept = async () => JSON.parse(await readFile(anchorsFile(filename), "utf8")) as FileAnchors;
     const found = await kept();
-    if (!Array.isArray(found.subtitleLangs) || found.pictureLangs) return undefined;
+    const whole = found.pictureLangs && (!textOnly || Array.isArray(found.textLangs));
+    if (!Array.isArray(found.subtitleLangs) || whole) return undefined;
     const head = await readMkvTracks(await resolvePlayback(aiostreamsUrl, videoId, type, filename, true));
     if (!head) return undefined;
     const now = await kept();
     const subtitleLangs = [...new Set([...(now.subtitleLangs ?? []), ...mkvSubtitleLanguages(head.tracks)])];
-    await writeFile(anchorsFile(filename), JSON.stringify({ ...now, subtitleLangs, pictureLangs: true } satisfies FileAnchors));
+    // The text tracks' languages: the header's, with the kept ones where those were the text tracks' only.
+    const textLangs = [...new Set([...(now.pictureLangs ? [] : (now.subtitleLangs ?? [])), ...mkvSubtitleLanguages(head.tracks, true)])];
+    await writeFile(anchorsFile(filename), JSON.stringify({ ...now, subtitleLangs, pictureLangs: true, textLangs } satisfies FileAnchors));
     count("sync.languagesCompleted");
-    return subtitleLangs;
+    return { all: subtitleLangs, text: textLangs };
   })().catch(() => undefined);
   languageRefills.set(filename, job);
   setTimeout(() => languageRefills.delete(filename), 30 * 60 * 1000).unref();
@@ -3528,7 +3549,7 @@ const INDEX_MIN_LINES = 30;
  * read (rounds are done). Picture tracks, and files whose index has no usable text track, are read
  * the usual way (undefined).
  */
-async function indexAnchors(url: string, filename: string, duration: number, audio: number | undefined, languages: string[], bitrate?: number, audioLang?: string): Promise<FileAnchors | undefined> {
+async function indexAnchors(url: string, filename: string, duration: number, audio: number | undefined, languages: string[], textLanguages: string[], bitrate?: number, audioLang?: string): Promise<FileAnchors | undefined> {
   // An MP4's text tracks are timed from its sample tables (mp4.ts), a Matroska file's from its index.
   const mp4 = /\.(mp4|m4v|mov)$/i.test(fileName(filename));
   const timing = mp4 ? ((await readMp4Timing(url)) ?? (await readMkvTiming(url))) : ((await readMkvTiming(url)) ?? (await readMp4Timing(url)));
@@ -3568,7 +3589,7 @@ async function indexAnchors(url: string, filename: string, duration: number, aud
   console.log(`sync: ${filename}: timing from the file's index (${Math.round(timing.bytesRead / 1024)} KB, ${lines.get(first)?.length ?? 0} lines on track ${first})`);
   return {
     filename, duration: length, windows, track: first, audio, ...(audioLang ? { audioLang } : {}), source: "index", rounds: MAX_ROUNDS, ...(bitrate ? { bitrate } : {}), ...(firstIsPicture ? { image: true } : {}),
-    ...(rest.length ? { others: rest } : {}), ...(langTracks.length ? { langTracks } : {}), ...(Object.keys(trackLangs).length ? { trackLangs } : {}), subtitleLangs: languages, pictureLangs: true
+    ...(rest.length ? { others: rest } : {}), ...(langTracks.length ? { langTracks } : {}), ...(Object.keys(trackLangs).length ? { trackLangs } : {}), subtitleLangs: languages, pictureLangs: true, textLangs: textLanguages
   };
 }
 
@@ -4085,16 +4106,16 @@ export function fileAnchors(aiostreamsUrl: string, videoId: string, type: string
       } catch {}
       const probed = await probeFile(aiostreamsUrl, videoId, type, filename);
       if (!probed) throw new AlreadySaid("file header not read");
-      const { duration, track, image, audio, audioLang, languages, others, trackLangs, bitrate } = probed;
+      const { duration, track, image, audio, audioLang, languages, textLanguages, others, trackLangs, bitrate } = probed;
       const span = windowMs(bitrate);
-      if ((track === undefined && (audio === undefined || !SPEECH_SYNC)) || !duration) return { filename, duration, windows: [], speechChecked: true, subtitleLangs: languages, pictureLangs: true } satisfies FileAnchors;
+      if ((track === undefined && (audio === undefined || !SPEECH_SYNC)) || !duration) return { filename, duration, windows: [], speechChecked: true, subtitleLangs: languages, pictureLangs: true, textLangs: textLanguages } satisfies FileAnchors;
       // No subtitle track: speech in the audio stands in for the lines.
       const speechOnly = track === undefined;
       const url = await resolvePlayback(aiostreamsUrl, videoId, type, filename);
       // A Matroska file's index holds every subtitle line's timing: the whole file's lines from a few
       // hundred KB, instead of reading windows of the video (see mkv.ts).
       if (!speechOnly) {
-        const fromIndex = await indexAnchors(url, filename, duration, audio, languages, bitrate, audioLang).catch((error) => {
+        const fromIndex = await indexAnchors(url, filename, duration, audio, languages, textLanguages, bitrate, audioLang).catch((error) => {
           console.log(`sync: ${filename}: index not read (${scrub(error instanceof Error ? error.message : String(error))}), reading windows`);
           return undefined;
         });
@@ -4127,7 +4148,7 @@ export function fileAnchors(aiostreamsUrl: string, videoId: string, type: string
         console.log(`sync: ${filename}: no subtitle track, timing from speech in the audio`);
       }
       // A file with no subtitle track keeps its bit rate: hearing more of its audio later costs that (see moreSpeechCost).
-      const result: FileAnchors = { filename, duration, windows, track, image, audio, ...(audioLang ? { audioLang } : {}), ...(others?.length && !speechOnly ? { others } : {}), ...(trackLangs && !speechOnly ? { trackLangs } : {}), ...(speechOnly ? { speechOnly, ...(bitrate ? { bitrate } : {}) } : {}), ...(audio !== undefined ? { speechBy: "silero" as const } : {}), subtitleLangs: languages, pictureLangs: true };
+      const result: FileAnchors = { filename, duration, windows, track, image, audio, ...(audioLang ? { audioLang } : {}), ...(others?.length && !speechOnly ? { others } : {}), ...(trackLangs && !speechOnly ? { trackLangs } : {}), ...(speechOnly ? { speechOnly, ...(bitrate ? { bitrate } : {}) } : {}), ...(audio !== undefined ? { speechBy: "silero" as const } : {}), subtitleLangs: languages, pictureLangs: true, textLangs: textLanguages };
       await mkdir(cachePath("anchors"), { recursive: true });
       await writeFile(anchorsFile(filename), JSON.stringify(result));
       return result;
@@ -5659,6 +5680,12 @@ export interface SyncResult {
   reference?: string;
   /** Lines moved onto the file's own line starts after the shift (see lineNudges). */
   snapped?: number;
+  /**
+   * The share of its lines that start on a line of the file's own track as served (NEAR_MS), 0 to 1:
+   * how closely it sits on the file, where the track timed it. Two subtitles for one file are told
+   * apart by it (closerOf in the list). Not set on timing heard in speech.
+   */
+  near?: number;
   /** Lines moved onto their own line by the pairing by rhythm (see linesOverShift). */
   moved?: number;
   /**
@@ -5747,7 +5774,7 @@ export function firstPassSync(key: string): SyncResult | undefined {
 }
 
 /** Bumped when the sync method changes: older results are ignored and download URLs change, so no cache keeps old timing. */
-export const SYNC_VERSION = 40;
+export const SYNC_VERSION = 41;
 
 /**
  * Whether captions belong to the file at all: at least half of the measured
@@ -5914,6 +5941,41 @@ export function syncKey(ref: string | number, season: number | undefined, episod
   // result is made again. A pack's file found by the subtitle's own count (pick, see downloads.ts) can
   // be another file than the one found by the episode, so it has a key of its own.
   return cacheKey({ kind: "synced", subtitleId: ref, season, episode, filename, version: SYNC_VERSION, ...(pick !== undefined ? { pick } : {}) });
+}
+
+/** How near a line's start must be to a line start of the file's track to count as on it (SyncResult.near). */
+export const NEAR_MS = 300;
+
+/** The share of `starts` within NEAR_MS of one of `lines` (the file's line starts), to two places. */
+export function nearShare(starts: number[], lines: number[]): number {
+  if (!starts.length || !lines.length) return 0;
+  const sorted = [...lines].sort((a, b) => a - b);
+  let on = 0;
+  for (const t of starts) {
+    let lo = 0;
+    let hi = sorted.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sorted[mid] < t) lo = mid + 1;
+      else hi = mid;
+    }
+    if (Math.abs(sorted[lo] - t) <= NEAR_MS || (lo > 0 && Math.abs(sorted[lo - 1] - t) <= NEAR_MS)) on++;
+  }
+  return Math.round((100 * on) / starts.length) / 100;
+}
+
+/** How closely a subtitle synced to a file sits on it (SyncResult.near), from its kept result; undefined where that isn't known. */
+export async function knownNear(key: string): Promise<number | undefined> {
+  try {
+    const done = JSON.parse(await readFile(path.join(cachePath("synced"), `${key}.json`), "utf8")) as SyncResult;
+    if (done.anchors.length === 0 || done.noFit || done.speechPending) return undefined;
+    // Measured on a track the file has since had lines kept in place of: the result is made again when
+    // it is asked for (linesKeptSince), and how it sits then isn't known from this one.
+    if (done.filename && (await linesKeptSince(done, done.filename))) return undefined;
+    return done.near;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -6536,7 +6598,9 @@ export function syncCaptions(
     console.log(`sync: ${filename}: ${anchors.map((a) => `${Math.round(a.from / 1000)}s ${a.offset >= 0 ? "+" : ""}${a.offset}ms (${a.score})`).join(", ")}${done.length ? `; ${done.join(", ")}` : ""}`);
     const timedBy = lineTrack ?? track;
     const measuredBy = heard || found.speechOnly || timedBy === undefined ? "speech" : wordTimed ? "subtitle" : voiced ? (by ? "subtitle" : "voiced") : (stored.trackLangs?.[String(timedBy === "first" ? stored.track : timedBy)] ?? "und");
-    const result: SyncResult = { file: out, anchors, filename, source: path.basename(source.file), ...(heard ? { bySpeech: true } : {}), ...(overTrack ? { overTrack: true } : {}), ...(found.speechOnly ? { speechOnly: true } : {}), ...(lineTimed && !wordTimed ? { byLines: true } : {}), ...(wordTimed ? { byWords: true } : {}), ...(coverTimed ? { byCover: true } : {}), ...(startTimed ? { byStarts: true } : {}), ...(factor !== 1 ? { factor } : {}), ...(voiceShift !== undefined ? { voiceShift } : {}), reference: measuredBy, ...(timed.nudges.size ? { snapped: timed.nudges.size } : {}), ...(movedLines ? { moved: movedLines } : {}), ...marks };
+    // How closely it sits on the file as served: line starts on a line start of the track that timed it.
+    const near = !heard && !found.speechOnly && !voiced && captions.length ? nearShare(captions.map((c) => c.start + servedShift(c.start)), trackLines(stored).map((c) => c.start)) : undefined;
+    const result: SyncResult = { file: out, anchors, filename, source: path.basename(source.file), ...(heard ? { bySpeech: true } : {}), ...(overTrack ? { overTrack: true } : {}), ...(found.speechOnly ? { speechOnly: true } : {}), ...(lineTimed && !wordTimed ? { byLines: true } : {}), ...(wordTimed ? { byWords: true } : {}), ...(coverTimed ? { byCover: true } : {}), ...(startTimed ? { byStarts: true } : {}), ...(factor !== 1 ? { factor } : {}), ...(voiceShift !== undefined ? { voiceShift } : {}), reference: measuredBy, ...(timed.nudges.size ? { snapped: timed.nudges.size } : {}), ...(movedLines ? { moved: movedLines } : {}), ...(near !== undefined ? { near } : {}), ...marks };
     // Dub captions the track timed on a file whose English audio is still to be heard: it is read in
     // the background, and these are synced again by it on the next request (see hearDubVoices).
     // Not for the file's own track (ownTimed): the voices wouldn't move it.

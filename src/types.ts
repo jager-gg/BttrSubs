@@ -72,6 +72,8 @@ export interface SubSourceSubtitle {
   styled?: boolean;
   /** The source already searched for this episode, so the result is for it. */
   episodeTrusted?: boolean;
+  /** Read off a file's picture subtitles on this server (kept.ts): the tag of the file it was read from. */
+  fromPictures?: string;
   /** The source matched it to the playing file's hash (the player's videoHash): it was made for this very file. */
   hashMatch?: boolean;
   /** Its own id at the addon that listed it, when the addon gave one (OpenSubtitles' id, for Stremio's own addon). */

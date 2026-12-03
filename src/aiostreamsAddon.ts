@@ -50,6 +50,11 @@ export function fileWaitFor(aiostreamsUrl: string | undefined, password: string 
   if (config.fileWaitMs <= DEFAULTS.fileWaitMs) return config.fileWaitMs;
   const account = aiostreamsUrl ? accountIn(aiostreamsUrl) : undefined;
   if (!aiostreamsUrl || !account || !password || !config.publicBaseUrl) return DEFAULTS.fileWaitMs;
+  return graceWithin(keptEntry(aiostreamsUrl, account, password));
+}
+
+/** An entry's timeout as last read, read again in the background once ENTRY_KEPT_MS old; undefined until it is read, or when it can't be. */
+function keptEntry(aiostreamsUrl: string, account: { origin: string; uuid: string }, password: string): number | undefined {
   const kept = entryTimeouts.get(aiostreamsUrl);
   if ((!kept || Date.now() - kept.at >= ENTRY_KEPT_MS) && !entryReads.has(aiostreamsUrl)) {
     const read = readEntryTimeout(account, password)
@@ -58,7 +63,18 @@ export function fileWaitFor(aiostreamsUrl: string | undefined, password: string 
       .finally(() => entryReads.delete(aiostreamsUrl));
     entryReads.set(aiostreamsUrl, read);
   }
-  return graceWithin(kept?.ms);
+  return kept?.ms;
+}
+
+/**
+ * The timeout of this server's entry in a configuration's AIOStreams, for the dashboard's setup check:
+ * as last read, read again in the background as fileWaitFor does. Undefined without a saved password,
+ * until the first read is in, or when the entry can't be read.
+ */
+export function entryTimeoutOf(aiostreamsUrl: string | undefined, password: string | undefined): number | undefined {
+  const account = aiostreamsUrl ? accountIn(aiostreamsUrl) : undefined;
+  if (!aiostreamsUrl || !account || !password || !config.publicBaseUrl) return undefined;
+  return keptEntry(aiostreamsUrl, account, password);
 }
 
 /** The grace an entry timeout of `timeoutMs` leaves room for: the one set, or less, never under the default. */

@@ -50,12 +50,14 @@ npm run negatives    # every file against every subtitle that isn't its own: non
 | `src/wyzie.ts`, `src/thesubtitledb.ts`, `src/gestdown.ts`, `src/subtitlecat.ts`, `src/animetosho.ts`, `src/tsukihime.ts`, `src/aninzb.ts` | The other sources: Wyzie Subs, TheSubtitleDB, Gestdown (Addic7ed's TV subtitles), Subtitle Cat, and the three that read anime releases' own tracks: Anime Tosho (dub captions and signs), TsukiHime and aninzb (every language) |
 | `src/pace.ts`, `src/xz.ts` | The gate for services that limit how often an address may ask them; unpacking the `.xz` files extracted tracks are kept in |
 | `src/kept.ts` | Subtitles kept on the server (`CAPTIONS_DIR`) |
+| `src/closer.ts` | The subtitle that sits closest on the playing file among a track's ranked ones, and the search for it |
 | `src/cinemeta.ts` | A title's name, year, TVDB id, genres and country from Cinemeta, shared by the sources (and whether it is anime) |
 | `src/ids.ts`, `src/animelists.ts`, `src/anidb.ts`, `src/animetitles.ts` | Anime: ids other than IMDb, episode numbering, and a show's seasons by their own titles (the season map) |
 | `src/matching.ts`, `src/quality.ts` | Episode matching and ranking |
 | `src/sync.ts`, `src/align.ts`, `src/words.ts`, `src/trackcheck.ts` | Retiming a subtitle to the playing file (by its shifts, its lines, its words), and checking a file's own subtitle track against its voices |
 | `src/mkv.ts`, `src/mp4.ts`, `src/audiowindow.ts`, `src/oshash.ts` | Reading the playing file: its subtitle tracks' timing, stretches of its audio, its hash |
 | `src/vad.ts`, `src/vad-worker.ts`, `src/turns.ts` | Speech in the audio (Silero VAD), and whose turn it is to hear a file |
+| `src/pictures.ts`, `src/pictureText.ts`, `src/picture-worker.ts`, `src/pictureSubs.ts` | Picture subtitles (PGS) read as text: a block decoded and cut into rows, the line recogniser on its thread, a track's blocks read from the file, and the subtitle kept from them |
 | `src/reads.ts`, `src/net.ts`, `src/viewers.ts` | Where a file may be read from, pausing when its host refuses, the daily read limit; fetching addresses a third party gave |
 | `src/signs.ts`, `src/signsjob.ts` | Signs & songs with English Dub, and the playing file's own subtitle style |
 | `src/respace.ts`, `src/fontwidths.ts` | Songs set piece by piece laid out again in a font players have, and those fonts' letter widths |
@@ -63,6 +65,7 @@ npm run negatives    # every file against every subtitle that isn't its own: non
 | `src/srt.ts`, `src/clean.ts`, `src/text.ts`, `src/langcodes.ts` | Formats sent, sound descriptions taken out, text encodings, language codes |
 | `src/cache.ts`, `src/cleanup.ts`, `src/logs.ts` | The on-disk cache, what leaves it, and the log files |
 | `src/stats.ts`, `src/dashboardData.ts`, `src/statsPage.ts`, `src/diagnostics.ts` | The dashboard: its numbers, the data its page draws, the page, and Copy diagnostics |
+| `src/setupCheck.ts` | The dashboard's Setup section: what in the setup works against what it is set to do, from facts the server sees |
 | `src/config.ts`, `src/settings.ts`, `src/updates.ts`, `src/debugMark.ts` | Settings from `.env`, the ones changed on the dashboard over them, what's new and the update check, marking test plays |
 | `src/ui.ts`, `assets/ui/` | What the pages share, and their styles, scripts and fonts |
 | `test/` | Vitest tests |

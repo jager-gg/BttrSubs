@@ -217,6 +217,26 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 @keyframes draw { from { transform: scaleX(0); } }
 .caption .w { display: inline-block; transition: opacity .45s var(--ease), transform .55s var(--ease), filter .45s var(--ease); }
 .caption .w.wait { opacity: 0; transform: translateY(14px); filter: blur(6px); }
+.setup-list { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1.5px solid var(--text); }
+.setup-item { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; column-gap: 18px; align-items: start; padding: 24px 0; border-bottom: 1px solid var(--rule); }
+.setup-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--wash); color: var(--smoke); }
+.setup-mark .ic { width: 19px; height: 19px; }
+.setup-item.warn .setup-mark { background: var(--oxblood-soft); color: var(--oxblood); }
+.setup-body { max-width: 74ch; }
+.setup-body h2 { font: 650 18px/1.3 var(--sans); letter-spacing: 0; text-transform: none; margin: 5px 0 8px; }
+.setup-body p { margin: 0 0 10px; color: var(--smoke); font-size: 15px; line-height: 1.55; }
+.setup-body .setup-fix { margin: 14px 0 0; padding: 12px 16px; border-left: 3px solid var(--butter); background: var(--wash); color: var(--text); }
+.setup-label { display: block; margin-bottom: 3px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--smoke); }
+.setup-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding-top: 4px; }
+.setup-more { margin: 18px 0 0; }
+.setup-looks { margin-top: 26px; }
+.setup-looks ul { margin: 10px 0 0; padding-left: 20px; color: var(--smoke); font-size: 14.5px; line-height: 1.7; }
+.badge.soft { background: var(--butter); color: #16171A; }
+@media (max-width: 860px) {
+  .setup-item { grid-template-columns: 36px minmax(0, 1fr); column-gap: 14px; }
+  .setup-acts { grid-column: 2; justify-content: flex-start; padding-top: 14px; }
+  .setup-acts .btn { min-height: 44px; }
+}
 .verdict-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; position: relative; z-index: 1; }
 .verdict-lines a, .verdict-lines span.line { display: inline-flex; align-items: center; gap: 11px; min-height: 40px; text-decoration: none; font-size: 17px; font-weight: 550; color: var(--title-text); }
 .verdict-lines a:hover { text-decoration: underline; text-decoration-color: var(--butter); text-decoration-thickness: 2px; text-underline-offset: 5px; }

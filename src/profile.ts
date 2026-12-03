@@ -15,6 +15,7 @@ import { cachePath, writeFileAtomic } from "./cache.js";
 import { config } from "./config.js";
 import { lookOf } from "./srt.js";
 import { noteInstallUrls } from "./installUrls.js";
+import { entryTimeoutOf } from "./aiostreamsAddon.js";
 
 export interface Language {
   /** SubSource's name for it, lower case: "spanish". */
@@ -76,6 +77,10 @@ export interface Profile {
    * file already. Dub captions are always listed (a file's English is the translation, not the dub).
    */
   skipEmbedded: boolean;
+  /** Only the file's text subtitles count for skipEmbedded (see Settings.textEmbeddedOnly). */
+  textEmbeddedOnly: boolean;
+  /** Read the file's picture subtitles as text where no subtitle syncs (see Settings.readPictures). */
+  readPictures: boolean;
   /** Leave out tracks known not to sync to the playing file (see Settings.hideUnsynced). */
   hideUnsynced: boolean;
   /** Send a subtitle uploaded as ASS as ASS (see Settings.keepAss). */
@@ -130,6 +135,17 @@ export interface Settings {
   label?: string;
   /** List every language even when the file already has it embedded. Unset: those languages are left out. */
   keepEmbedded?: boolean;
+  /**
+   * A language the file has only as picture subtitles (PGS, VobSub) is still listed: only its text
+   * subtitles leave a language out. Unset: picture subtitles count like text ones.
+   */
+  textEmbeddedOnly?: boolean;
+  /**
+   * For a language no subtitle from a source syncs in, where the playing file has it as picture
+   * subtitles (PGS): read them as text, once, in the background, and list that from then on
+   * (pictureSubs.ts). Languages written in Latin letters.
+   */
+  readPictures?: boolean;
   /** Leave out tracks known not to sync to the playing file, instead of listing them unsynced. */
   hideUnsynced?: boolean;
   /**
@@ -468,6 +484,8 @@ export function profileFromSettings(settings: Settings, token: string): Profile 
     allowMachine: settings.allowMachine,
     hearingImpaired: settings.hearingImpaired,
     skipEmbedded: settings.keepEmbedded !== true,
+    textEmbeddedOnly: settings.textEmbeddedOnly === true,
+    readPictures: settings.readPictures === true,
     hideUnsynced: settings.hideUnsynced === true,
     keepAss: settings.keepAss === true,
     dropSounds: settings.dropSounds === true,
@@ -606,9 +624,15 @@ export interface LinkSummary {
   sources: string[];
   /** The AIOStreams instance's host; undefined without sync. */
   aiostreams?: string;
+  /** Its AIOStreams password is kept here. */
+  syncPassword: boolean;
+  /** The timeout of this server's entry in its AIOStreams, as last read (entryTimeoutOf). */
+  entryTimeoutMs?: number;
   allowMachine: boolean;
   hearingImpaired: Settings["hearingImpaired"];
   skipEmbedded: boolean;
+  textEmbeddedOnly: boolean;
+  readPictures: boolean;
   hideUnsynced: boolean;
   keepAss: boolean;
   dropSounds: boolean;
@@ -644,9 +668,13 @@ export function linkSummary(token: string): LinkSummary | undefined {
     languages: s.languages.map((l) => (l.toLowerCase() === "english" ? "English Dub" : l.toLowerCase() === REGULAR_ENGLISH.toLowerCase() ? "English" : l)),
     sources,
     aiostreams: s.aiostreams ? parseAiostreamsUrl(s.aiostreams)?.origin.replace(/^https?:\/\//, "") : undefined,
+    syncPassword: Boolean(s.aiostreams && s.aiostreamsPassword),
+    ...(s.aiostreams && s.aiostreamsPassword ? { entryTimeoutMs: entryTimeoutOf(profileFromSettings(s, token).aiostreamsUrl, s.aiostreamsPassword) } : {}),
     allowMachine: s.allowMachine,
     hearingImpaired: s.hearingImpaired,
     skipEmbedded: s.keepEmbedded !== true,
+    textEmbeddedOnly: s.textEmbeddedOnly === true,
+    readPictures: s.readPictures === true,
     hideUnsynced: s.hideUnsynced === true,
     keepAss: s.keepAss === true,
     dropSounds: s.dropSounds === true,

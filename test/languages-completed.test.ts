@@ -60,6 +60,19 @@ describe("a kept reading with its text tracks' languages only", () => {
     expect(asked.length).toBe(reads);
   }, 20000);
 
+  it("is its text languages as it stands, and keeps them apart once completed", async () => {
+    const filename = "Film.2010.2160p.UHD.BluRay.REMUX-TEAM.mkv";
+    await keep(filename, { subtitleLangs: ["may"] });
+    const asked: string[] = [];
+    serve(filename, picture(), asked);
+    expect(await embeddedLanguages(filename, 0, true)).toEqual(["may"]);
+    expect(asked).toEqual([]);
+    completeLanguages(AIO, "tt0000470", "movie", filename);
+    expect(await embeddedLanguages(filename, 5000)).toEqual(["may", "ara"]);
+    expect(await embeddedLanguages(filename, 0, true)).toEqual(["may"]);
+    expect(JSON.parse(await readFile(record(filename), "utf8"))).toMatchObject({ subtitleLangs: ["may", "ara"], pictureLangs: true, textLangs: ["may"] });
+  }, 20000);
+
   it("is left as it is when the file isn't in AIOStreams' lists", async () => {
     const filename = "Film.2009.2160p.UHD.BluRay.REMUX-TEAM.mkv";
     await keep(filename, { subtitleLangs: ["eng"] });
@@ -67,5 +80,25 @@ describe("a kept reading with its text tracks' languages only", () => {
     completeLanguages(AIO, "tt0000469", "movie", filename);
     expect(await embeddedLanguages(filename, 5000)).toEqual(["eng"]);
     expect(JSON.parse(await readFile(record(filename), "utf8")).pictureLangs).toBeUndefined();
+  }, 20000);
+});
+
+describe("a kept reading that counts picture tracks and doesn't say which languages are text", () => {
+  it("is read once more when the text languages are asked for, and only then", async () => {
+    const filename = "Film.2011.2160p.UHD.BluRay.REMUX-TEAM.mkv";
+    await keep(filename, { subtitleLangs: ["ara"], pictureLangs: true });
+    const asked: string[] = [];
+    serve(filename, picture(), asked);
+    // Every language is known: nothing to read.
+    completeLanguages(AIO, "tt0000471", "movie", filename);
+    expect(await embeddedLanguages(filename, 1000)).toEqual(["ara"]);
+    expect(asked).toEqual([]);
+    // Which of them are text isn't: not known until the file's first part is read.
+    forgetStreams();
+    expect(await embeddedLanguages(filename, 0, true)).toBeUndefined();
+    completeLanguages(AIO, "tt0000471", "movie", filename, true);
+    expect(await embeddedLanguages(filename, 5000, true)).toEqual([]);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(JSON.parse(await readFile(record(filename), "utf8"))).toMatchObject({ subtitleLangs: ["ara"], pictureLangs: true, textLangs: [] });
   }, 20000);
 });

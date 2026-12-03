@@ -77,8 +77,10 @@
   // Filters' switches, the one on by default first; Style's switch has a step of its own.
   const FILTERS = [
     ["skipEmbedded", "Skip languages the file already has", "On: a language the video already has full subtitles in is left out. English Dub always stays, except on a title made in English: there it is regular English, left out like any other when the video has English."],
+    ["textEmbeddedOnly", "Don't count picture subtitles", "For the switch above. On: a language the video has only as picture subtitles (PGS or VobSub, as on Blu-ray and DVD copies) is still listed; one it has as text is left out as before."],
+    ["readPictures", "Read picture subtitles when nothing else fits", "On: where no subtitle syncs for a language and your file has it only as picture subtitles (PGS), they are read into text, once, and listed from the next time you open the file. Languages written in Latin letters. The file's languages must be listed: the first switch off, or Don't count picture subtitles on."],
     ["allowMachine", "Machine and AI translations", "On: they can be picked too. Off leaves them out completely."],
-    ["hideUnsynced", "Only subtitles that sync", "On: a subtitle that can't be synced to your file is left out, instead of listed as not synced. When the file itself can't be read, nothing is listed."],
+    ["hideUnsynced", "Only subtitles that sync", "On: a subtitle that can't be synced to your file is left out, instead of listed as not synced. One still being checked when the list goes out stays listed. When the file itself can't be read, nothing is listed."],
     ["keepAss", "Keep the subtitle's own styling", "Some subtitles carry their own fonts, colours and positions. On: they keep them, once the subtitle has been fetched, before your file's style or a style below. Off: they are sent as plain text, in your file's style or a style below when one applies."],
     ["dropSounds", "Remove sound descriptions", "On: [door creaks], (laughs), sung ♪ lines and speaker names like JOHN: are taken out of the text, and Mary: too in captions that name every speaker. The timing stays the same."],
     ["signs", "Signs & songs with English Dub", "Anime only, and only with English Dub picked. On: the on-screen text and song lines a fan release typesets are shown with English Dub, timed to your file. They come from Anime Tosho, also when that source is off. Your player needs to show ASS subtitles."],
@@ -298,6 +300,8 @@
     languages: langList(),
     allowMachine: st.flt.allowMachine,
     keepEmbedded: !st.flt.skipEmbedded,
+    textEmbeddedOnly: st.flt.skipEmbedded && st.flt.textEmbeddedOnly,
+    readPictures: st.flt.readPictures,
     hideUnsynced: st.flt.hideUnsynced,
     keepAss: st.flt.keepAss,
     dropSounds: st.flt.dropSounds,
@@ -334,7 +338,7 @@
     sync: () => (accountProblem(true) ? (S.saved.aio || address() || uuid() ? "Check your AIOStreams sign-in" : "Needs your AIOStreams sign-in") : st.test.result?.signIn === "ok" && st.test.mark === testMark() ? `Connected: ${host(address())}` : accountMark() === "" ? "Connected (saved)" : accountMark() === st.checkedAio ? `Connected: ${host(address())}` : `${host(address())}, checked on Next`),
     sources: () => `${sourceCount()} ${sourceCount() === 1 ? "source" : "sources"}${addonCount() ? ", addons included" : ""}`,
     languages: () => { const l = langList().map(shownLang); return l.length ? andList(l.slice(0, 3)) + (l.length > 3 ? ` +${l.length - 3}` : "") : "None picked"; },
-    filters: () => [st.flt.allowMachine ? "Machine translations allowed" : "No machine translations", HI[st.hi], st.flt.hideUnsynced ? "Synced only" : "", st.flt.skipEmbedded ? "" : "The file's languages listed too", perOf() > 1 ? `${perOf()} per language` : ""].filter(Boolean).join(" · "),
+    filters: () => [st.flt.allowMachine ? "Machine translations allowed" : "No machine translations", HI[st.hi], st.flt.hideUnsynced ? "Synced only" : "", st.flt.readPictures ? "Picture subtitles read" : "", st.flt.skipEmbedded ? (st.flt.textEmbeddedOnly ? "Picture subtitles not counted" : "") : "The file's languages listed too", perOf() > 1 ? `${perOf()} per language` : ""].filter(Boolean).join(" · "),
     style: () => [st.flt.keepAss ? "Own styling kept" : "Plain text", st.flt.dropSounds ? "No sound descriptions" : "", st.flt.signs ? "Signs & songs" : "", st.flt.ownStyle ? "File's style" : "", st.styles.length ? `${st.styles.length} ${st.styles.length === 1 ? "style" : "styles"}` : "", styleLeftOver() ? "a picked look isn't added" : ""].filter(Boolean).join(" · "),
     finish: () => (st.url ? (st.inPlace ? "Saved" : "Created") : missingStep() ? `Waits for ${STEPS.find(([id]) => id === missingStep())[1]}` : editing ? "Ready to save" : "Ready to create")
   };

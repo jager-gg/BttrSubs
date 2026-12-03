@@ -42,7 +42,7 @@ How matching, ranking and syncing work is in [docs/how-it-works.md](docs/how-it-
 
 BttrSubs uses about 30 MB of memory when idle. Most .mkv files are timed from their index, which is about 1 MB and takes about a second. Other files take about 10 seconds of CPU and a read of roughly 14% of the file.
 
-**No telemetry.** BttrSubs reports nothing about your server, its configurations or what was played. ONNX Runtime, the library that runs the speech model, sends usage data to Microsoft by default. BttrSubs turns that off (`ORT_DISABLE_TELEMETRY=1`) in its image and in its code, so it is off however you run it.
+**No telemetry.** BttrSubs reports nothing about your server, its configurations or what was played. ONNX Runtime, the library that runs the speech model and the one that reads picture subtitles, sends usage data to Microsoft by default. BttrSubs turns that off (`ORT_DISABLE_TELEMETRY=1`) in its image and in its code, so it is off however you run it.
 
 ## Installation
 
@@ -118,8 +118,10 @@ Subtitle Cat starts switched off. It finds uploads the other sites lack, such as
 | Switch | Starts | When it's on |
 |---|---|---|
 | Skip languages the file already has | On | A language the file already has full subtitles in is left out. English Dub is always listed |
+| Don't count picture subtitles | Off | For the switch above: a language the file has only as picture subtitles (PGS, VobSub) is still listed |
+| Read picture subtitles when nothing else fits | Off | Where no subtitle syncs for a language and the file has it only as picture subtitles (PGS), they are read into text once and listed from the next time the file is opened. Languages written in Latin letters |
 | Machine and AI translations | Off | They can be picked too, ranked below every other subtitle |
-| Only subtitles that sync | Off | A subtitle that can't be synced to your file is left out, instead of listed as not synced |
+| Only subtitles that sync | Off | A subtitle that can't be synced to your file is left out, instead of listed as not synced. One still being checked when the list goes out stays listed |
 
 You also choose whether hearing-impaired subtitles are included, left out or the only ones picked, and how many subtitles each language lists.
 
@@ -231,13 +233,14 @@ The language is a two or three letter code, and English when left out. `.dub` ma
 
 <img src="docs/images/phone.png" alt="The dashboard's Activity on a phone" width="240" align="right">
 
-`/dashboard` needs `ADMIN_PASSWORD`. It has six sections (keys `1` to `6`):
+`/dashboard` needs `ADMIN_PASSWORD`. It has seven sections (keys `1` to `7`):
 
 - **Overview:** a verdict on the last 24 hours, each configuration's requests, the week's figures, CPU and data per day, and each source's week.
 - **Keys:** each SubSource, SubDL and Wyzie Subs key against its free plan. Keys show as short hashes, never in full.
 - **Activity:** every list and subtitle asked for in the last 7 days, with a find box (`/`). Open a row to see how a subtitle was timed and how well it fits the file.
 - **Configurations:** each one's languages, sources, AIOStreams, switches and week.
 - **Errors:** what failed in plain words, what to do about it, and whether the request still answered with the other sources. Cleared errors stay listed apart for the rest of their week.
+- **Setup:** what in the server's setup, or a configuration's, works against what it is set to do, each with the one change that settles it: the addon's timeout in AIOStreams too short for the list's time, files that often open too late for their first list, switches that cancel each other, no OpenSubtitles key where machine translations are left out, no AniDB client where anime is played, a key often refused. A badge counts what there is to look at, and a finding can be set aside.
 - **Settings:** the settings marked Yes in the table above, the logs, and clearing the errors or the activity (with Undo).
 
 From **Configurations**, a configuration can be:
@@ -304,6 +307,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 - Built for [AIOStreams](https://github.com/Viren070/AIOStreams) by Viren070, which it uses to find the file being played.
 - Speech detection by [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
+- Picture subtitles read by [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)'s PP-OCRv5 line recognition model (Apache-2.0), in the ONNX form [RapidOCR](https://github.com/RapidAI/RapidOCR) publishes.
 
 ## License
 

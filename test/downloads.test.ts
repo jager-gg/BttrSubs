@@ -16,6 +16,19 @@ beforeAll(async () => {
 afterEach(() => vi.unstubAllGlobals());
 afterAll(() => rmSync(CACHE, { recursive: true, force: true }));
 
+describe("the time a fetch has", () => {
+  it("runs from where the fetch starts, so a wait before it leaves it whole, and ends with the request's budget", () => {
+    const asked = 1_000_000;
+    const budgetEnds = asked + 8000;
+    // Started at once: three seconds.
+    expect(downloads.fetchUntil(budgetEnds, 3000, asked)).toBe(asked + 3000);
+    // Started after the request waited 3.2 s for something else: still three seconds, not already over.
+    expect(downloads.fetchUntil(budgetEnds, 3000, asked + 3200)).toBe(asked + 6200);
+    // Never past the budget.
+    expect(downloads.fetchUntil(budgetEnds, 3000, asked + 5500)).toBe(budgetEnds);
+  });
+});
+
 describe("a subtitle asked for by several requests at once", () => {
   it("is downloaded from its source once, and every request gets the same whole file", async () => {
     let calls = 0;

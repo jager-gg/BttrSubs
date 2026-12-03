@@ -26,5 +26,7 @@ describe("the playing file's languages from its first part (a first play's list)
     expect(mkvSubtitleLanguages(head!.tracks)).toEqual(["eng"]);
     const t = (over: Partial<MkvTrack>): MkvTrack => ({ number: 1, index: 0, type: "subtitle", codec: "S_TEXT/UTF8", language: "por", name: "", forced: false, default: false, ...over });
     expect(mkvSubtitleLanguages([t({}), t({ language: "spa", forced: true }), t({ language: "ara", codec: "S_HDMV/PGS" }), t({ language: "dut", codec: "S_HDMV/PGS", name: "Signs" }), t({ language: "eng", name: "Songs" }), t({ language: "und" })])).toEqual(["por", "ara"]);
+    // Text tracks alone: the picture track's language isn't among them.
+    expect(mkvSubtitleLanguages([t({}), t({ language: "ara", codec: "S_HDMV/PGS" }), t({ language: "ger", codec: "S_VOBSUB" })], true)).toEqual(["por"]);
   });
 });

@@ -9,7 +9,8 @@
  * AIOStreams instances by their hosts.
  */
 import { anidbConfigured, anidbNow, anidbPace } from "./anidb.js";
-import { config, RANGES } from "./config.js";
+import { config, DEFAULTS, RANGES } from "./config.js";
+import { setupFindings, type SetupFinding } from "./setupCheck.js";
 import { activityWeek, afterClear, afterLinkClears, answeredByRequest, ERRORS_KEPT, type Activity, type KeyUsage, type StatsView } from "./stats.js";
 import { envOnlyView, MAX_HOSTS, MAX_ORIGINS, MAX_READ_GB, settingsView, TTL_RANGE, type SettingView } from "./settings.js";
 import { newerRelease, whatsNew, type Release, type ReleaseNotes } from "./updates.js";
@@ -300,6 +301,8 @@ export interface DashboardData {
     allowMachine: boolean;
     hearingImpaired: "include" | "exclude" | "only";
     skipEmbedded: boolean;
+    textEmbeddedOnly: boolean;
+    readPictures: boolean;
     hideUnsynced: boolean;
     keepAss: boolean;
     dropSounds: boolean;
@@ -334,6 +337,8 @@ export interface DashboardData {
   paused: Record<string, number>;
   /** The log files kept (logs.ts): how many days and bytes, and how many days are kept; null when they're off. */
   logs: { days: number; bytes: number; keepDays: number } | null;
+  /** What in the setup works against what it is set to do (setupCheck.ts); none when all is in order. */
+  setup: SetupFinding[];
   /** This build's newest changelog section, and a newer release when the daily check found one. */
   updates: { notes: ReleaseNotes | null; newer: Release | null; checking: boolean };
 }
@@ -454,6 +459,8 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
         allowMachine: set?.allowMachine ?? false,
         hearingImpaired: set?.hearingImpaired ?? "include",
         skipEmbedded: set?.skipEmbedded ?? true,
+        textEmbeddedOnly: set?.textEmbeddedOnly ?? false,
+        readPictures: set?.readPictures ?? false,
         hideUnsynced: set?.hideUnsynced ?? false,
         keepAss: set?.keepAss ?? false,
         dropSounds: set?.dropSounds ?? false,
@@ -524,6 +531,24 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
     envOnly: envOnlyView(),
     paused: view.paused ?? {},
     logs: logSummary(),
+    setup: setupFindings({
+      listBudgetMs: config.listBudgetMs,
+      fileWaitMs: config.fileWaitMs,
+      defaultFileWaitMs: DEFAULTS.fileWaitMs,
+      maxFileWaitMs: RANGES.fileWaitMs[1],
+      listsWithFile: weekTotal["lists.withFile"] ?? 0,
+      listsFileLate: weekTotal["lists.fileLate"] ?? 0,
+      openSubtitlesKey: Boolean(config.openSubtitlesApiKey),
+      animeLookups: (weekTotal["api.animetosho"] ?? 0) + (weekTotal["api.tsukihime"] ?? 0) + (weekTotal["api.aninzb"] ?? 0),
+      anidb: { configured: (anidb ?? anidbUnread()).configured, stoppedForMs: (anidb ?? anidbUnread()).stoppedForMs },
+      configs: configs
+        .filter((c) => c.known)
+        .map((c) => {
+          const set = view.settings[c.id];
+          return { id: c.id, name: c.name, sync: Boolean(set?.aiostreams), syncPassword: set?.syncPassword ?? false, entryTimeoutMs: set?.entryTimeoutMs, hideUnsynced: c.hideUnsynced, readPictures: c.readPictures, skipEmbedded: c.skipEmbedded, textEmbeddedOnly: c.textEmbeddedOnly, openSubtitles: c.sources.includes("OpenSubtitles"), allowMachine: c.allowMachine };
+        }),
+      keys: keys.map((k) => ({ id: k.id, service: k.service, weekCalls: k.weekCalls, refused: k.refused }))
+    }),
     updates: { notes: whatsNew() ?? null, newer: newerRelease(view.version) ?? null, checking: config.updateCheck }
   };
 }

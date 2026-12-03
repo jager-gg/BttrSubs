@@ -9,9 +9,10 @@ import { fileURLToPath } from "node:url";
 import { accessRoutes, adminWrite, checkLimit, csrfToken, renewSession, requireRole, sessionRoles } from "./access.js";
 import { config, DEFAULTS } from "./config.js";
 import { passwordOf } from "./installUrls.js";
-import { getCachedSubtitleFile, isDownloaded, knownMissing, listedPackHolds, storedSubtitleExt } from "./downloads.js";
+import { fetchUntil, getCachedSubtitleFile, isDownloaded, knownMissing, listedPackHolds, storedSubtitleExt } from "./downloads.js";
 import { compareRanked, episodeOnScreen, filterAndRankDubtitles } from "./matching.js";
 import { LATE_ALTERNATES, lateAlternates, noteLateAlternates } from "./lateAlternates.js";
+import { CLOSE_NEAR, CLOSER_AT_ONCE, CLOSER_TRIES, LOOSE_NEAR, closerOf, closerSearch, closerThan, noteWon, wonBefore, type Closer } from "./closer.js";
 import { baseLanguage, filedUnder, forVariant, languageLabel, otherKind } from "./variants.js";
 import { addonSubtitles, OFFICIAL_OPENSUBTITLES, openSubtitles, openSubtitlesByHash, openSubtitlesOwnSearchOn, refOf, subdlSubtitles, withHashMatches, withoutCopies } from "./sources.js";
 import type { SourceKeys } from "./downloads.js";
@@ -28,6 +29,7 @@ import { aninzbSubtitles } from "./aninzb.js";
 import { isAnime, metaOf } from "./cinemeta.js";
 import { gestdownSubtitles } from "./gestdown.js";
 import { keptSubtitles } from "./kept.js";
+import { readPictures, readingPictures } from "./pictureSubs.js";
 import { theSubtitleDbSubtitles } from "./thesubtitledb.js";
 import { wyzieSubtitles } from "./wyzie.js";
 import { fileOwnStyle, readySigns, signsKept, signsUnderWay, startSigns } from "./signsjob.js";
@@ -42,7 +44,7 @@ import { tierName, type QualityTier } from "./quality.js";
 import { ADDON_ID, type RankedSubtitle, type SeasonMap, type StremioSubtitleRequest, type SubSourceSubtitle } from "./types.js";
 import { isWatched, watching } from "./turns.js";
 import { noteViewer, viewerAddress } from "./viewers.js";
-import { readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
+import { readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
 import { type ActivityDetail, listedRelease, clearActivity, clearErrors, clearLinkActivity, clearLinkErrors, undoClearActivity, undoClearErrors, undoClearLinkActivity, undoClearLinkErrors, count, downloadsToday, noteActivity, noteError, noteLinkKeys, noteLinkLabel, requestContext, scrub, setLinkLabel, statsView } from "./stats.js";
 import { serveUi, SOURCE_ICONS, webManifest } from "./ui.js";
 import { diagnosticsText } from "./diagnostics.js";
@@ -167,6 +169,17 @@ const GZIP_FROM_BYTES = 256 * 1024;
 const STYLE_WAIT_MS = 2000;
 /** Fallback candidates kept per other-language track, tried in order when its own subtitle can't be synced. */
 const ALTERNATES = 4;
+/** Subtitles read off picture subtitles kept among a track's fallbacks, after those: this file's, and another release's. */
+const PICTURE_ALTERNATES = 2;
+/** How long a list with nothing from any source waits, after it has answered, for the file's header to say what picture subtitles it has. */
+const PICTURES_HEADER_WAIT_MS = 20_000;
+/** How long such a list is kept, in seconds: a picture read takes a minute or two, and the list after it has its result. */
+const PICTURES_LIST_KEPT_S = 60;
+/** The longest a download waits for a search for a closer subtitle to end (closer.ts), and the time it leaves for its own work. */
+const CLOSER_WAIT_MS = 5500;
+const CLOSER_LEAVE_MS = 2500;
+/** How long a list waits for that search: long enough for one whose every try is kept, no longer. */
+const CLOSER_LIST_WAIT_MS = 300;
 /**
  * A season pack can number its files its own way, so the pack's files this many episodes either side
  * of the one its numbers give stand behind it as fallbacks too, nearest first: where the file named
@@ -435,6 +448,7 @@ function howTimed(synced: SyncResult): Pick<ActivityDetail, "reference" | "snapp
     ...(synced.reference ? { reference: synced.reference } : {}),
     ...(synced.snapped ? { snapped: synced.snapped } : {}),
     ...(synced.moved ? { moved: synced.moved } : {}),
+    ...(synced.near !== undefined ? { near: Math.round(synced.near * 100) } : {}),
     ...(offsets.length ? { spread: [Math.min(...offsets), Math.max(...offsets)] as [number, number] } : {})
   };
 }
@@ -658,7 +672,8 @@ function addonRoutes(): express.Router {
       holdFileLookup(playingRef, Promise.race([starting, new Promise((resolve) => setTimeout(resolve, AHEAD_WAIT_MS).unref())]));
     } else if (playingRef) {
       // A kept reading without its picture tracks' languages is completed from the start, so the list knows them in time.
-      if (profile.skipEmbedded && profile.aiostreamsUrl) completeLanguages(profile.aiostreamsUrl, stremioRequest.id, stremioRequest.type, playingRef);
+      // Reading picture subtitles needs to know which of the file's languages are text, as counting text ones only does.
+      if ((profile.skipEmbedded || profile.readPictures) && profile.aiostreamsUrl) completeLanguages(profile.aiostreamsUrl, stremioRequest.id, stremioRequest.type, playingRef, profile.textEmbeddedOnly || profile.readPictures);
       const out = new Promise<void>((resolve) => res.once("close", resolve));
       listsUnderWay.set(listKey, out);
       void out.then(() => {
@@ -1163,12 +1178,22 @@ function addonRoutes(): express.Router {
       // Other languages: the best subtitle for the episode in each, from any source.
       // Each also keeps its next two candidates: when the best one can't be synced to the file, the
       // first fallback that syncs is used instead.
-      const extras: Array<{ subtitle: RankedSubtitle; lang: string; alts: RankedSubtitle[] }> = [];
+      // `more`: the ones ranked after it, tried where it syncs but sits loosely on the file (closer.ts).
+      // What stands behind a language's listed subtitles: its fallbacks, with any read off a file's picture
+      // subtitles last in line behind those a source has, and the ones the closer search tries (a source's).
+      // Fallbacks from added addons are left out: their download needs a sealed address of its own.
+      const behind = (ranked: RankedSubtitle[]) => {
+        const rest = ranked.filter((s) => !s.sealedUrl);
+        return {
+          alts: [...rest.filter((s) => !s.fromPictures).slice(0, ALTERNATES), ...rest.filter((s) => s.fromPictures).slice(0, PICTURE_ALTERNATES)],
+          more: rest.filter((s) => !s.fromPictures).slice(0, CLOSER_TRIES)
+        };
+      };
+      const extras: Array<{ subtitle: RankedSubtitle; lang: string; alts: RankedSubtitle[]; more: RankedSubtitle[] }> = [];
       (await extraLists).forEach((found, i) => {
         const per = perLanguage;
-        // Fallbacks from added addons are left out: their download needs a sealed address of its own.
-        const alts = found.slice(per).filter((s) => !s.sealedUrl).slice(0, ALTERNATES);
-        extras.push(...found.slice(0, per).map((subtitle) => ({ subtitle, lang: profile.extraLanguages[i].code, alts: [...alts, ...packNeighbours(subtitle)] })));
+        const { alts, more } = behind(found.slice(per));
+        extras.push(...found.slice(0, per).map((subtitle) => ({ subtitle, lang: profile.extraLanguages[i].code, alts: [...alts, ...packNeighbours(subtitle)], more })));
       });
 
       // The best regular English subtitle: the English track for titles made in English, and the last
@@ -1181,7 +1206,7 @@ function addonRoutes(): express.Router {
           const dubTagged = new Set((await pool("english", { allowMachine: true }, view)).map((s) => refOf(s)));
           plain = plain.filter((s) => !dubTagged.has(refOf(s)));
         }
-        if (plain[0]) extras.unshift({ subtitle: plain[0], lang: "English", alts: [...plain.slice(1).filter((s) => !s.sealedUrl).slice(0, ALTERNATES), ...packNeighbours(plain[0])] });
+        if (plain[0]) extras.unshift({ subtitle: plain[0], lang: "English", alts: [...behind(plain.slice(1)).alts, ...packNeighbours(plain[0])], more: behind(plain.slice(1)).more });
       }
       return { ranked, closedCaptions, dubListed, extras, dubbed, standIns };
     };
@@ -1280,7 +1305,7 @@ function addonRoutes(): express.Router {
         const lead = await pick(view, async () => ({ englishOriginal: english === true, englishVoices: await hasEnglishVoices(playing.filename, 0) }));
         if (pickedAt !== undefined) return;
         // The languages the file has in full are left out of the list (skipEmbedded): not synced here either.
-        const have = profile.skipEmbedded ? new Set(((await embeddedLanguages(playing.filename, 0)) ?? []).map((code) => languageTitle(code).toLowerCase())) : new Set<string>();
+        const have = profile.skipEmbedded ? new Set(((await embeddedLanguages(playing.filename, 0, profile.textEmbeddedOnly)) ?? []).map((code) => languageTitle(code).toLowerCase())) : new Set<string>();
         const leading = [...lead.dubListed.map((subtitle) => ({ subtitle, code: undefined as string | undefined })), ...lead.extras.map((extra) => ({ subtitle: extra.subtitle, code: extra.lang as string | undefined }))].filter(
           (track) => !(track.code && have.has(languageTitle(track.code).toLowerCase()))
         );
@@ -1315,14 +1340,48 @@ function addonRoutes(): express.Router {
       return { englishOriginal, englishVoices };
     });
 
+    // Languages with no subtitle that syncs, which the file has as picture subtitles only: those are read as
+    // text in the background (Settings.readPictures), for the lists after this one. Only where the file's own
+    // languages are listed, so a language left out because the file has it doesn't count as one with
+    // nothing. True when a read is under way. A reading kept without saying which languages are text is
+    // being completed (completeLanguages): waited on for `waitMs` at most.
+    const askForPictures = async (languages: Array<{ name: string; code: string }>, waitMs: number): Promise<boolean> => {
+      if (!playing || !profile.readPictures || !profile.aiostreamsUrl || !languages.length) return false;
+      if ((profile.skipEmbedded && !profile.textEmbeddedOnly) || !/^tt\d{1,12}$/.test(stremioRequest.imdbId ?? "")) return false;
+      const all = await embeddedLanguages(playing.filename, waitMs);
+      const text = await embeddedLanguages(playing.filename, waitMs, true);
+      if (!all || !text) return false;
+      const pictureOnly = new Set(all.filter((code) => !text.includes(code)).map((code) => languageTitle(code).toLowerCase()));
+      const { filename, videoId, type } = playing;
+      const url = profile.aiostreamsUrl;
+      let reading = false;
+      for (const language of languages) {
+        if (!pictureOnly.has(language.name)) continue;
+        const ask = { filename, imdbId: stremioRequest.imdbId as string, season: stremioRequest.season, episode: stremioRequest.episode, language: language.name, open: () => resolvePlayback(url, videoId, type, filename, true) };
+        void readPictures(ask).catch(() => undefined);
+        reading ||= readingPictures(ask);
+      }
+      return reading;
+    };
+
     if (ranked.length === 0 && extras.length === 0) {
+      // No source has a subtitle in any language asked for: the file's header is read for this alone, and
+      // its picture subtitles in those languages asked for. The answer doesn't wait for it, and is kept a
+      // shorter time, so a list after the read finds what it kept.
+      const forPictures = Boolean(playing && profile.readPictures && profile.aiostreamsUrl && !partial);
+      if (forPictures && playing && profile.aiostreamsUrl) {
+        void fileHasSubtitles(profile.aiostreamsUrl, playing.videoId, playing.type, playing.filename, PICTURES_HEADER_WAIT_MS)
+          .catch(() => undefined)
+          .then(() => askForPictures(profile.extraLanguages, PICTURES_HEADER_WAIT_MS))
+          .catch(() => undefined);
+      }
       // Without a season map only the first FIRST_RECORDS were searched (see subsourceIn).
       const tried = (await seasons) ? movies : movies.slice(0, FIRST_RECORDS);
       const left = movies.length - tried.length;
       console.log(
         `${who} subtitles ${stremioRequest.id} file=${stremioRequest.filename ?? "-"} results=0 (records tried: ${tried.map((m) => `s${m.season}`).join(",") || "none"}${left > 0 ? `; ${left} more not searched, no season map` : ""})`
       );
-      const age = partial ? 30 : 300;
+      const age = partial ? 30 : forPictures ? PICTURES_LIST_KEPT_S : 300;
       res.set("Cache-Control", `max-age=${age}`);
       res.locals.activity = { kind: "list", what, result: partial ? "nothing yet (sites slow)" : "nothing found", detail: { ...(askedLate().length ? { late: askedLate() } : {}), sources: askedSources(), ...(aheadOf ? { ahead: true } : {}) } };
       count("lists.empty");
@@ -1344,13 +1403,15 @@ function addonRoutes(): express.Router {
         subtitle,
         code: undefined as string | undefined,
         cc: closedCaptions,
-        alts: [...[...ranked.slice(index + 1), ...standIns].filter((s) => !s.sealedUrl).slice(0, ALTERNATES), ...packNeighbours(subtitle)]
+        alts: [...[...ranked.slice(index + 1), ...standIns].filter((s) => !s.sealedUrl).slice(0, ALTERNATES), ...packNeighbours(subtitle)],
+        more: [] as RankedSubtitle[]
       })),
-      ...extras.map(({ subtitle, lang, alts }) => ({
+      ...extras.map(({ subtitle, lang, alts, more }) => ({
         subtitle,
         code: lang as string | undefined,
         cc: false,
-        alts
+        alts,
+        more
       }))
     ].map((track) => {
       const [season, episode] = place(track.subtitle);
@@ -1430,12 +1491,18 @@ function addonRoutes(): express.Router {
     const fileHas = playing && profile.aiostreamsUrl && tracks.length > 0
       ? await fileHasSubtitles(profile.aiostreamsUrl, playing.videoId, playing.type, playing.filename, Math.min(4000 - DEFAULTS.fileWaitMs + grace(), Math.max(0, deadline + grace() - Date.now())), Math.min(4000, Math.max(0, deadline + DEFAULTS.fileWaitMs - Date.now())))
       : undefined;
+    // For the dashboard's setup check: lists for a playing file, and those that went out before it was read.
+    if (playing && profile.aiostreamsUrl && tracks.length > 0 && !aheadOf) {
+      count("lists.withFile");
+      if (fileHas === undefined) count("lists.fileLate");
+    }
     // The file's own full subtitles are timed to it already: those languages are left out, unless the
-    // link asks for ours too (keepEmbedded). Dub and CC tracks stay: a file's English is the
+    // link asks for ours too (keepEmbedded). A link that counts text subtitles only (textEmbeddedOnly)
+    // keeps a language the file has as pictures alone. Dub and CC tracks stay: a file's English is the
     // translation, not what the dub says.
     if (playing && profile.skipEmbedded) {
-      if (profile.aiostreamsUrl) completeLanguages(profile.aiostreamsUrl, playing.videoId, playing.type, playing.filename);
-      const have = await embeddedLanguages(playing.filename, Math.max(0, deadline + grace() - Date.now()));
+      if (profile.aiostreamsUrl) completeLanguages(profile.aiostreamsUrl, playing.videoId, playing.type, playing.filename, profile.textEmbeddedOnly);
+      const have = await embeddedLanguages(playing.filename, Math.max(0, deadline + grace() - Date.now()), profile.textEmbeddedOnly);
       if (have?.length) {
         const names = new Set(have.map((code) => languageTitle(code).toLowerCase()));
         const before = tracks.length;
@@ -1493,8 +1560,72 @@ function addonRoutes(): express.Router {
         if (track.alts.length && (await byListsEnd(unlessMisfit(own, key, until() - Date.now()))) === "misfit") ahead = fitting();
         await byListsEnd(own);
       }
-      if (!track.alts.length) return;
       const state = await knownSync(key, file);
+      // Synced, but sitting loosely on the file: the ones ranked after it are tried for one that sits
+      // closer (closer.ts), a few at a time, in order. The list doesn't wait for the search: it takes
+      // an answer that is there at once (every try kept from an earlier list), and otherwise the
+      // download of the subtitle it names asks what was found.
+      if (state === "synced" && track.code && track.more.length && profile.aiostreamsUrl) {
+        const own = await knownNear(key);
+        if (own !== undefined && own < LOOSE_NEAR) {
+          const [listed, language, more] = [refOf(track.subtitle), track.code, track.more.filter((alt) => alt !== track.subtitle)];
+          const search = closerSearch(profile.prefix, stremioRequest.id, language, file, listed, async () => {
+            const tried: Array<Closer & { alt: RankedSubtitle }> = [];
+            const nearOf = async (alt: RankedSubtitle) => {
+              const [s, e] = place(alt);
+              const altKey = syncKey(refOf(alt), s, e, file, alt.pick);
+              if ((await knownSync(altKey, file)) === "unknown") {
+                // SubDL counts downloads by the day: they are kept for the subtitles a list names.
+                if (refOf(alt).startsWith("sd") && !(await isDownloaded(refOf(alt)))) return undefined;
+                await syncOne(alt, s, e, language).catch(() => undefined);
+              }
+              const near = await knownNear(altKey);
+              return near === undefined ? undefined : { alt, ref: refOf(alt), season: s, episode: e, ...(alt.pick !== undefined ? { pick: alt.pick } : {}), near };
+            };
+            // The ones already here first (synced before, or downloaded: a season's pack serves every
+            // episode of it), which ask no source for anything; the rest are fetched only when none of
+            // those sits on the file's lines.
+            const here = await Promise.all(more.map(async (alt) => (await knownSync(syncKey(refOf(alt), ...(place(alt) as [number | undefined, number | undefined]), file, alt.pick), file)) !== "unknown" || (await isDownloaded(refOf(alt)))));
+            // Of those, the ones that sat on a file's lines for this season before go first: a season's
+            // pack that did for one episode usually does for the next, and is found in the first tries.
+            const title = stremioRequest.imdbId ?? stremioRequest.id.split(":")[0];
+            const before = await wonBefore(title, stremioRequest.season, language, file);
+            const rank = (alt: RankedSubtitle) => { const at = before.indexOf(refOf(alt)); return at < 0 ? before.length : at; };
+            const kept = more.filter((_, i) => here[i]).sort((a, b) => rank(a) - rank(b));
+            const fresh = more.filter((_, i) => !here[i]);
+            let fetched = 0;
+            // The remembered ones by themselves first: their answer doesn't wait on the others' tries.
+            const remembered = kept.filter((alt) => before.includes(refOf(alt)));
+            for (const group of [remembered, kept.filter((alt) => !remembered.includes(alt)), fresh]) {
+              for (let from = 0; from < group.length && !tried.some((t) => t.near >= CLOSE_NEAR); from += CLOSER_AT_ONCE) {
+                const some = group.slice(from, from + CLOSER_AT_ONCE);
+                if (group === fresh) fetched += some.filter((alt) => !refOf(alt).startsWith("sd")).length;
+                for (const one of await Promise.all(some.map((alt) => nearOf(alt).catch(() => undefined)))) if (one) tried.push(one);
+              }
+            }
+            // In ranked order again: of two that sit on the file's lines, the one ranked higher is taken.
+            tried.sort((a, b) => more.indexOf(a.alt) - more.indexOf(b.alt));
+            const found = closerOf(own, tried);
+            count(found ? "tracks.closerFound" : "tracks.closerNone");
+            if (fetched) count("tracks.closerFetched", fetched);
+            if (found && found.near >= CLOSE_NEAR) {
+              if (before.includes(found.ref)) count("tracks.closerRemembered");
+              await noteWon(title, stremioRequest.season, language, file, found.ref);
+            }
+            console.log(`${who} ${stremioRequest.id}: ${listed} sits on ${Math.round(own * 100)}% of the file's lines; of ${more.length} ranked after it ${kept.length} were here and ${fetched} fetched, ${tried.length} sync (${tried.map((t) => `${t.ref} ${Math.round(t.near * 100)}%`).join(", ")}): ${found ? `${found.ref} takes its place` : "none sits closer"}`);
+            return found;
+          });
+          const found = await Promise.race([search, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), CLOSER_LIST_WAIT_MS).unref())]);
+          const alt = found ? more.find((m) => refOf(m) === found.ref) : undefined;
+          if (alt && found) {
+            track.alts = [track.subtitle, ...track.alts.filter((a) => a !== alt)].slice(0, ALTERNATES + PACK_NEIGHBOURS.length);
+            Object.assign(track, { subtitle: alt, season: found.season, episode: found.episode });
+            count("tracks.closer");
+          }
+        }
+        return;
+      }
+      if (!track.alts.length) return;
       // Timed only by speech (the last resort) counts as not fitting here: an alternate that fits the
       // file's subtitles is better. Not where the voices show those subtitles to be off them ("voices").
       if (state !== "wrong" && state !== "unsynced" && state !== "speech") return;
@@ -1658,6 +1789,13 @@ function addonRoutes(): express.Router {
       }
     }
 
+    // The same where sources had subtitles and none syncs for a language (askForPictures), once the list is
+    // whole and the file could be read.
+    const picturesAsked =
+      !partial && fileHas !== false
+        ? await askForPictures(profile.extraLanguages.filter((language) => !tracks.some((t) => t.code === language.code && !unsynced.has(t.subtitle))), Math.max(0, deadline + grace() - Date.now()))
+        : false;
+
     // The link lists only what syncs: tracks known not to fit this file are left out. Syncs still
     // being worked out stay, and their fallbacks keep trying above, so a later list can show them.
     if (playing && profile.hideUnsynced) {
@@ -1687,7 +1825,7 @@ function addonRoutes(): express.Router {
     // player) asks again sooner and gets the settled one. Not settled: a track's audio sync is still
     // running ("Audio sync"), a sync wasn't finished by the deadline (its "Synced" isn't known yet), or a source
     // didn't answer in time.
-    const settling = [...audioOf.values()].includes("trying") || (Boolean(playing) && known.includes("unknown")) || partial;
+    const settling = [...audioOf.values()].includes("trying") || (Boolean(playing) && known.includes("unknown")) || partial || picturesAsked;
     const keepFor = settling ? 30 : 300;
     res.set("Cache-Control", settling ? "max-age=30" : "max-age=300, stale-while-revalidate=900");
     // With "Keep the subtitle's own styling", a subtitle stored as ASS (downloaded already, by this
@@ -1781,6 +1919,16 @@ function addonRoutes(): express.Router {
       const fileName = typeof req.query.file === "string" && req.query.file ? await sameFileRef(scopedRef(profile.aiostreamsUrl, req.query.file)) : undefined;
       // Someone is watching this file: its hearing goes before any file listed ahead (turns.ts).
       if (fileName) watching(fileName);
+      // A search for a subtitle sitting closer on the file than the listed one (closer.ts) may have
+      // ended since the list went out, or end now: what it found is the one sent.
+      if (fileName && lang0 && asked("vid")) {
+        const closer = await closerThan(profile.prefix, asked("vid"), lang0, fileName, ref, Math.min(CLOSER_WAIT_MS, deadline - Date.now() - CLOSER_LEAVE_MS));
+        if (closer && closer.ref !== ref) {
+          console.log(`download ${ref}: ${closer.ref} sits closer on the file (${Math.round(closer.near * 100)}% of its lines); it is the one sent`);
+          count("downloads.closer");
+          [ref, season, episode, pick] = [closer.ref, closer.season, closer.episode, closer.pick];
+        }
+      }
       const what = `${lang0 ?? "English Dub"} · ${describe(fileName, `${ref}${season !== undefined ? ` S${season}E${episode ?? "?"}` : ""}`, season, episode)}`;
       res.locals.activity = { kind: "download", what, result: "error" };
       // "ref@season:episode[:pick],…" from the list: the subtitles next in line for this track, and a
@@ -1816,11 +1964,14 @@ function addonRoutes(): express.Router {
       let subtitle: Awaited<ReturnType<typeof getCachedSubtitleFile>> | undefined;
       /** The subtitle's source gave no answer, and nothing next in line could be had: SOURCE_SILENT goes out. */
       let sourceSilent = false;
+      // The fetch has its time from here, where it starts (fetchUntil): a wait before it, for a closer
+      // subtitle above, isn't taken out of it.
+      const fetchBy = fetchUntil(deadline, FETCH_WAIT_MS);
       const listed = fileFor(ref, season, episode, keys, pick, listedAs);
       /** The listed subtitle, should it still arrive while those next in line are asked for: a slow source's answer is taken whenever it comes inside the budget. */
       const late = listed.then((got) => ({ got, late: true as const }), () => new Promise<never>(() => undefined));
       try {
-        subtitle = await inTime(listed, deadline - DOWNLOAD_BUDGET_MS + FETCH_WAIT_MS);
+        subtitle = await inTime(listed, fetchBy);
       } catch (error) {
         // This one can't be had (a pack that turned out not to hold the episode, a failed download, a
         // source that hasn't answered yet): the next in line takes its place now, so the player never

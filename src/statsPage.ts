@@ -3,7 +3,7 @@
  * container only), the API keys against their limits, the activity and errors, each configuration, and
  * the server settings that change without a restart.
  *
- * The page is a shell: dashboard.js draws its six sections from the data (dashboardData.ts) written into
+ * The page is a shell: dashboard.js draws its seven sections from the data (dashboardData.ts) written into
  * the page, and fetches it again on Refresh and after each change. Every change is a POST from the page's
  * own script with the CSRF token it was given (see access.ts, adminWrite). No token, key or password is
  * ever written into the page; a configuration's install URL is sent only when its Copy button asks.
@@ -24,6 +24,7 @@ const TABS: Array<[id: string, icon: string, word: string, short?: string]> = [
   ["activity", "list", "Activity"],
   ["configs", "link", "Configurations", "Configs"],
   ["errors", "alert", "Errors"],
+  ["setup", "check", "Setup"],
   ["settings", "sliders", "Settings"]
 ];
 
@@ -55,7 +56,7 @@ function anidbGuide(): string {
 export function dashboardPage(data: DashboardData, opts: DashboardOptions): string {
   const tabs = TABS.map(
     ([id, ic, word, short]) =>
-      `<a class="tab" href="#${id}" data-tab="${id}"><span class="ic" data-icon="${ic}"></span><span class="tab-word">${short ? `<span class="word-long">${word}</span><span class="word-short">${short}</span>` : word}</span>${id === "errors" ? '<span class="badge" id="err-badge" hidden></span>' : ""}</a>`
+      `<a class="tab" href="#${id}" data-tab="${id}"><span class="ic" data-icon="${ic}"></span><span class="tab-word">${short ? `<span class="word-long">${word}</span><span class="word-short">${short}</span>` : word}</span>${id === "errors" ? '<span class="badge" id="err-badge" hidden></span>' : id === "setup" ? '<span class="badge soft" id="setup-badge" hidden></span>' : ""}</a>`
   ).join("\n      ");
   return `<!doctype html>
 <html lang="en">
@@ -94,6 +95,7 @@ ${pageHead("BttrSubs · Dashboard", { app: "dashboard", extra: `<meta name="csrf
       <section class="panel" id="p-activity" data-panel="activity" aria-labelledby="h-activity" hidden></section>
       <section class="panel" id="p-configs" data-panel="configs" aria-labelledby="h-configs" hidden></section>
       <section class="panel" id="p-errors" data-panel="errors" aria-labelledby="h-errors" hidden></section>
+      <section class="panel" id="p-setup" data-panel="setup" aria-labelledby="h-setup" hidden></section>
       <section class="panel" id="p-settings" data-panel="settings" aria-labelledby="h-settings" hidden></section>
     </main>
     <footer class="foot">

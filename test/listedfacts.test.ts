@@ -32,7 +32,7 @@ const record = (source: string, over: Record<string, unknown> = {}) => ({
 
 describe("AIOStreams' record of a file", () => {
   it("gives the languages of its full subtitles, text and picture, audio languages and length, from a record measured from the file", () => {
-    expect(factsOfListed(record("local"))).toEqual({ ownLangs: ["en", "ar", "pt-br"], audioLangs: ["en", "ja"], duration: 1_422_700 });
+    expect(factsOfListed(record("local"))).toEqual({ ownLangs: ["en", "ar", "pt-br"], ownTextLangs: ["en", "pt-br"], audioLangs: ["en", "ja"], duration: 1_422_700 });
     expect(factsOfListed(record("stremthru"))?.ownLangs).toEqual(["en", "ar", "pt-br"]);
   });
 
@@ -58,6 +58,8 @@ describe("a lookup's record of the playing file", () => {
     await streamCandidates(AIO, "tt0000006:1:7", "series", file);
     expect(new Headers((fetch.mock.calls[0][1] as RequestInit).headers).get("User-Agent")).toMatch(/^AIOStreams\//);
     expect(await embeddedLanguages(file, 0)).toEqual(["en", "ar", "pt-br"]);
+    // Its text subtitles alone: Arabic is a picture track.
+    expect(await embeddedLanguages(file, 0, true)).toEqual(["en", "pt-br"]);
     expect(await hasEnglishVoices(file, 0)).toBe(true);
     expect(await fileDuration(file)).toBe(1_422_700);
   });

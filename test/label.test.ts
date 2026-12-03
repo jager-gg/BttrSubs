@@ -64,6 +64,12 @@ describe("listing synced subtitles only", async () => {
     expect(setupState(base).current?.hideUnsynced).toBe(false);
     expect(setupState({ ...base, hideUnsynced: true }).current?.hideUnsynced).toBe(true);
   });
+  it("carries the picture-subtitle switches the same way: off unless the link asks, and back on the configure page", () => {
+    expect(profileFromSettings(base, "t")).toMatchObject({ textEmbeddedOnly: false, readPictures: false });
+    expect(profileFromSettings({ ...base, textEmbeddedOnly: true, readPictures: true }, "t")).toMatchObject({ textEmbeddedOnly: true, readPictures: true });
+    expect(setupState(base).current).toMatchObject({ textEmbeddedOnly: false, readPictures: false });
+    expect(setupState({ ...base, textEmbeddedOnly: true, readPictures: true }).current).toMatchObject({ textEmbeddedOnly: true, readPictures: true });
+  });
 });
 
 describe("English Dub and regular English", async () => {
