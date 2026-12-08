@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { forgetInstallUrls } from "../src/installUrls.js";
 import { forgetAccounts } from "../src/aiostreamsAccount.js";
-import { forgetStreams, holdFileLookup, streamCandidates } from "../src/sync.js";
+import { animeEpisodeId, forgetStreams, holdFileLookup, streamCandidates } from "../src/sync.js";
 
 const AIO = "http://aiostreams:3000/stremio/uuid/pass/manifest.json";
 const PLAYED = "Show.E590.1080p.WEB-DL.DUAL-TEAM";
@@ -67,6 +67,25 @@ describe("a file listed under the title's other id", () => {
     expect(found[0].byAlias).toBeUndefined();
     expect(asked).toEqual([IMDB, KITSU]);
   }, 15000);
+});
+
+describe("an episode asked for by the anime lists' id", () => {
+  it("has its IMDb id as the other id, and a file only that list names is found there", async () => {
+    const asked: string[] = [];
+    const lists = server({ "kitsu:990077:3": { ms: 50, names: ["Show.E003.720p-CREW.mkv"] }, "tt0990077:1:3": { ms: 50, names: [`${PLAYED}.mkv`] } }, asked);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: string | URL | Request) => {
+      if (!String(input).includes("/meta/")) return lists(input);
+      // The anime metadata addon's answer for the entry: its IMDb id, and where IMDb places each episode.
+      return new Response(JSON.stringify({ meta: { imdb_id: "tt0990077", name: "Show", videos: [{ id: "kitsu:990077:3", episode: 3, imdbSeason: 1, imdbEpisode: 3 }] } }), { headers: { "content-type": "application/json" } });
+    });
+    const other = await animeEpisodeId("kitsu:990077:3");
+    expect(other).toBe("tt0990077:1:3");
+    const found = await streamCandidates(AIO, "kitsu:990077:3", "series", PLAYED, other);
+    expect(found[0]).toMatchObject({ url: `https://debrid.example/${PLAYED}.mkv`, how: "name", byAlias: true });
+    expect(asked).toEqual(["kitsu:990077:3", "tt0990077:1:3"]);
+    // Neither kind of id: no other id to ask by.
+    expect(await animeEpisodeId("mal:5:3")).toBeUndefined();
+  });
 });
 
 describe("AIOStreams' limit on stream lists", () => {

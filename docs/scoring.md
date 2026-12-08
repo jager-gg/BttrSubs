@@ -64,7 +64,7 @@ For each group, the counts of pairs and synced pairs, and the shares two ways. T
 - **Line-weighted:** all lines together, so a film weighs more than an episode.
 - **Pair-averaged:** each pair weighs the same.
 
-**Score**: the headline. It is the line-weighted share of served lines within 0.3 s of the file's own, over translation pairs that synced. The share within 1 s is printed next to it. **As served** is the same over every translation pair, the unsynced ones as they came: what viewers actually get.
+**Score**: the headline. It is the line-weighted share of served lines within 0.3 s of the file's own, over translation pairs that synced. The share within 1 s is printed next to it. **As served** is the same over every translation pair, the unsynced ones as they came: what viewers get.
 
 ## Held-out lines
 
@@ -80,7 +80,7 @@ What it can show: timing that carries over to lines it wasn't fitted to, such as
 
 ## Cross check: subtitles that aren't the file's
 
-The score judges the pairs that were played, and those are nearly all a file with its own subtitles: lists are found by the title's id and episode. It can't show what the sync does with a subtitle that isn't the file's, which a misfiled upload or a source searched by name (Subtitle Cat) can bring. The cross check syncs every played file with every cached subtitle the data shows to be another's, and counts how many are served as synced. That number must be 0: no gain in the score is worth one.
+The score judges the pairs that were played, and those are nearly all a file with its own subtitles: lists are found by the title's id and episode. It can't show what the sync does with a subtitle that isn't the file's, which a misfiled upload or a source searched by name (Subtitle Cat) can bring. The cross check syncs every played file with every cached subtitle the data shows to be another's, and counts how many are served as synced. That number must be 0, whatever a change gains in the score.
 
 ```bash
 npm run negatives                                         # every pair, in parallel; written to .replay/negatives-current.json

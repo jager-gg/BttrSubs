@@ -47,6 +47,12 @@ export interface SetupFacts {
     /** OpenSubtitles is among its sources, and whether machine translations may be picked. */
     openSubtitles: boolean;
     allowMachine: boolean;
+    /** The week's playing files looked for in its AIOStreams, and those of them no list named. */
+    fileLookups?: number;
+    inNoList?: number;
+    /** Of those, the ones looked for with no ID and password kept, and the ones with nothing but its own install URL to ask with (no linked app, no other URL saved). */
+    inNoListNoSignIn?: number;
+    inNoListNoOtherUrl?: number;
   }>;
   keys: Array<{ id: string; service: string; weekCalls: number; refused: number }>;
 }
@@ -118,6 +124,28 @@ export function setupFindings(facts: SetupFacts): SetupFinding[] {
   for (const c of facts.configs) {
     const who = c.name ?? c.id;
     const need = facts.listBudgetMs + facts.fileWaitMs + ENTRY_MARGIN_MS;
+    // A player's own list is reached with what the configuration holds for it: a file in no list this
+    // server got, in a configuration that lacks one of those, names the one to add.
+    const missed = c.inNoList ?? 0;
+    const unsigned = c.inNoListNoSignIn ?? 0;
+    const unlinked = c.inNoListNoOtherUrl ?? 0;
+    if (c.sync && missed > 0 && (unsigned > 0 || unlinked > 0)) {
+      const looked = Math.max(c.fileLookups ?? 0, missed);
+      const share = `${missed} of the ${looked} ${looked === 1 ? "file" : "files"} played this week ${missed === 1 ? "was" : "were"} in none of the lists AIOStreams gave this server, so nothing could be synced to ${missed === 1 ? "it" : "them"}.`;
+      out.push({
+        id: `file-in-no-list:${c.id}`,
+        link: c.id,
+        level: "warn",
+        title: `${who}: some played files aren't found`,
+        found: unsigned > 0
+          ? `${share} No AIOStreams ID and password are kept for this configuration, so only its own install URL's list is asked for.`
+          : `${share} Its AIOStreams account has no linked app and no other install URL is saved here, so the list a player chose from can't be asked for.`,
+        fix: unsigned > 0
+          ? "Open the configuration, enter the AIOStreams ID and password on the Sync step and save."
+          : "If it is played from Stremio, link the account in AIOStreams: Save & Install, Linked accounts, Link an account, Stremio, then Push. If it is played through AIOMetadata's Jellyfin server, paste that server's stream addon URL on the configuration's Sync step.",
+        go: "configs"
+      });
+    }
     if (c.sync && c.entryTimeoutMs !== undefined && c.entryTimeoutMs < need) {
       out.push({
         id: `entry-timeout:${c.id}`,

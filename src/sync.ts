@@ -19,7 +19,7 @@ import { cacheKey, cachePath } from "./cache.js";
 import { config } from "./config.js";
 import { decodeSubtitle } from "./text.js";
 import { languageCode, sameLanguage } from "./langcodes.js";
-import { count, noteError, scrub } from "./stats.js";
+import { count, noteError, requestContext, scrub } from "./stats.js";
 import { heardSpeech } from "./vad.js";
 import { dialogueLines, isTextCodec, pictureLines, readMkvTiming, readMkvTracks, sharedHead, type MkvTrack } from "./mkv.js";
 import { readMp4Timing } from "./mp4.js";
@@ -28,9 +28,10 @@ import { openAudioWindow, type AudioWindow } from "./audiowindow.js";
 import { hearingTurn, isWatched } from "./turns.js";
 import { viewerOf } from "./viewers.js";
 import { otherInstallUrls } from "./installUrls.js";
-import { jellyfinToken, linkedInstallUrls } from "./aiostreamsAccount.js";
-import { jellyfinItemIds, jellyfinVersions } from "./aiostreamsJellyfin.js";
-import { kitsuEpisode } from "./ids.js";
+import { accountSetUp, jellyfinToken, linkedInstallUrls } from "./aiostreamsAccount.js";
+import { jellyfinHashedEpisodeIds, jellyfinItemIds, jellyfinPlaying, jellyfinSeriesIds, jellyfinVersions } from "./aiostreamsJellyfin.js";
+import { kitsuEpisode, kitsuToImdb } from "./ids.js";
+import { placesOfKitsu, showIdsOfKitsu } from "./animelists.js";
 import { FILM_FRAME_MS, keptInOrder, linesOverShift, onFileLines, timingByLines } from "./align.js";
 import { textLines } from "./srt.js";
 import { timingByWords, type SaidLine, type WordTiming } from "./words.js";
@@ -1857,6 +1858,23 @@ const PROTOCOLS = ["-protocol_whitelist", "http,https,tcp,tls,crypto"];
  * exact size under another name ("size"), or as the one opened usenet release of its kind ("inner",
  * see INNER_SHARE). Only "name" is taken on its listing alone.
  */
+/** Which of AIOStreams' answers named a playing file: this server's own install URL's list, a linked app's, another saved install URL's, or the versions its Jellyfin server holds. */
+export type FoundIn = "own" | "linked" | "other" | "jellyfin";
+const foundIn = new Map<string, FoundIn>();
+/** Files remembered at most; the one noted longest ago goes first. */
+const MAX_FOUND = 2000;
+
+/** Where a playing file was found when it was last looked for, for the dashboard's activity; undefined when it wasn't, or not since this server started. */
+export function fileFoundIn(filename: string): FoundIn | undefined {
+  return foundIn.get(filename);
+}
+
+function noteFoundIn(filename: string, where: FoundIn): void {
+  foundIn.delete(filename);
+  foundIn.set(filename, where);
+  while (foundIn.size > MAX_FOUND) foundIn.delete(foundIn.keys().next().value!);
+}
+
 export interface StreamCandidate {
   url: string;
   how: "name" | "loose" | "size" | "inner";
@@ -1970,13 +1988,14 @@ const ALIAS_HEAD_START_MS = 1000;
  * round). AIOStreams keeps a list for each id it is asked with, and a search by one isn't the search by
  * the other: a player's server can list an anime's streams by its Kitsu id and send the subtitle request
  * with the IMDb id. So each place asked for the file by `videoId` is asked by `alias` next when its list
- * lacks the file, before the next place.
+ * lacks the file, before the next place. With `otherLists` off, no list is asked for by `alias`: it
+ * then only names the title to AIOStreams' Jellyfin server, whose kept versions cost no search.
  */
-export async function streamCandidates(aiostreamsUrl: string, videoId: string, type: string, filename: string, alias?: string): Promise<StreamCandidate[]> {
+export async function streamCandidates(aiostreamsUrl: string, videoId: string, type: string, filename: string, alias?: string, otherLists = true): Promise<StreamCandidate[]> {
   await heldLookups.get(filename);
   const began = Date.now();
   try {
-    return await listedCandidates(aiostreamsUrl, videoId, type, filename, alias);
+    return await listedCandidates(aiostreamsUrl, videoId, type, filename, alias, otherLists);
   } finally {
     forgetOld(listTimes, (seen) => seen.at, PLAYBACK_KEPT_MS);
     listTimes.set(filename, { ms: (listTimes.get(filename)?.ms ?? 0) + Date.now() - began, at: Date.now() });
@@ -2071,7 +2090,8 @@ const QUOTA_SLACK_MS = 100;
 /** How long AIOStreams' lists took to answer for a file, all asks together: the share of a first play's wait that is finding the file, not opening it. */
 const listTimes = new Map<string, { ms: number; at: number }>();
 
-async function listedCandidates(aiostreamsUrl: string, videoId: string, type: string, filename: string, alias?: string): Promise<StreamCandidate[]> {
+async function listedCandidates(aiostreamsUrl: string, videoId: string, type: string, filename: string, alias?: string, otherLists = true): Promise<StreamCandidate[]> {
+  const listAlias = otherLists ? alias : undefined;
   // Asked for the player's address, the lookup gets the list the player chose from (viewers.ts).
   const viewer = viewerOf(aiostreamsUrl, videoId);
   /** What each list asked for answered, for the line that says a file is in none of them. */
@@ -2100,16 +2120,16 @@ async function listedCandidates(aiostreamsUrl: string, videoId: string, type: st
   own.catch(() => undefined);
   let beside: Promise<Listed[] | undefined> | undefined;
   let listed: Listed[] | undefined;
-  if (alias) {
+  if (listAlias) {
     const slow = await Promise.race([own.then(() => false, () => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(true), ALIAS_HEAD_START_MS).unref())]);
     if (slow) {
-      beside = listOf(aiostreamsUrl, alias).catch(() => undefined);
+      beside = listOf(aiostreamsUrl, listAlias).catch(() => undefined);
       const early = await Promise.race([own.then(() => undefined, () => undefined), beside]);
       if (early?.some((s) => bareName(s.behaviorHints!.filename!) === wanted)) {
         listed = early;
         for (const s of early) fromAlias.add(s.url!);
         count("sync.aliasListFirst");
-        console.log(`sync: ${filename}: in the list asked for by ${alias}, which came ${Date.now() - asked} ms after ${videoId}'s was asked for and before it`);
+        console.log(`sync: ${filename}: in the list asked for by ${listAlias}, which came ${Date.now() - asked} ms after ${videoId}'s was asked for and before it`);
       }
     }
   }
@@ -2126,8 +2146,8 @@ async function listedCandidates(aiostreamsUrl: string, videoId: string, type: st
   const named = () => listed!.some((s) => bareName(s.behaviorHints!.filename!) === wanted);
   // The same install URL asked by the title's other id, when its list by this one lacks the file.
   const byAlias = async (installUrl: string): Promise<boolean> => {
-    if (!alias || named()) return false;
-    const more = installUrl === aiostreamsUrl && beside ? await beside : await listOf(installUrl, alias).catch(() => undefined);
+    if (!listAlias || named()) return false;
+    const more = installUrl === aiostreamsUrl && beside ? await beside : await listOf(installUrl, listAlias).catch(() => undefined);
     if (!more) return false;
     const had = listed!.length;
     const added = more.filter((s) => !listed!.some((l) => l.url === s.url));
@@ -2135,10 +2155,11 @@ async function listedCandidates(aiostreamsUrl: string, videoId: string, type: st
     listed = listed!.concat(added);
     if (!named()) return false;
     count("sync.aliasList");
-    console.log(`sync: ${filename}: not in the list asked for by ${videoId} (${had} streams); it is in the list asked for by ${alias}`);
+    console.log(`sync: ${filename}: not in the list asked for by ${videoId} (${had} streams); it is in the list asked for by ${listAlias}`);
     return true;
   };
   await byAlias(aiostreamsUrl);
+  let where: FoundIn | undefined = named() ? "own" : undefined;
   // The copies AIOStreams put into the account's linked apps come first (read with the account's
   // password, aiostreamsAccount.ts), then the ones the configuration holds.
   const linked = named() ? [] : await linkedInstallUrls(aiostreamsUrl, STREAM_LOOKUP_TIMEOUT_MS);
@@ -2148,16 +2169,24 @@ async function listedCandidates(aiostreamsUrl: string, videoId: string, type: st
     if (!more) continue;
     const had = listed!.length;
     listed = listed!.concat(more.filter((s) => !listed!.some((l) => l.url === s.url)));
-    if (!named() && (await byAlias(other))) break;
-    if (!named()) continue;
     const ofLinked = linked.includes(other);
-    count(ofLinked ? "sync.linkedInstallUrl" : "sync.otherInstallUrl");
+    if (!named() && (await byAlias(other))) {
+      where = ofLinked ? "linked" : "other";
+      break;
+    }
+    if (!named()) continue;
+    where = ofLinked ? "linked" : "other";
+    count(ofLinked ? "sync.linkedInstallUrl" : "sync.otherInstallUrl", 1, requestContext.getStore()?.link);
     console.log(`sync: ${filename}: not in the list this install URL gets (${had} streams); it is in the list ${ofLinked ? "a linked app's install URL" : "another of the configuration's install URLs"} gets`);
     break;
   }
   // A player signed in to AIOStreams' own Jellyfin server has no install URL: the versions that server
   // holds for the title are asked for with a sign-in of the account (aiostreamsJellyfin.ts).
-  const itemIds = named() ? [] : [...jellyfinItemIds(videoId, type), ...(alias ? jellyfinItemIds(alias, type) : [])];
+  // An episode known by two ids is asked for first under the id of an episode listed with both: a hashed
+  // id the server answers at once, with its kept versions or as unknown.
+  // The other ids the show is known by, which a catalog may list it under (animelists.ts).
+  const otherShows = named() ? [] : await animeShowIds([videoId, alias], type);
+  const itemIds = named() ? [] : [...jellyfinHashedEpisodeIds(videoId, alias, type, otherShows), ...jellyfinItemIds(videoId, type), ...(alias ? jellyfinItemIds(alias, type) : [])];
   const token = itemIds.length ? await jellyfinToken(aiostreamsUrl, STREAM_LOOKUP_TIMEOUT_MS) : undefined;
   for (const itemId of token ? itemIds : []) {
     count("api.aiostreams.jellyfin");
@@ -2165,13 +2194,37 @@ async function listedCandidates(aiostreamsUrl: string, videoId: string, type: st
     if (!versions) continue;
     const had = listed!.length;
     const added = versions.filter((v) => !listed!.some((l) => l.url === v.url));
-    if (alias && !jellyfinItemIds(videoId, type).includes(itemId)) for (const v of added) fromAlias.add(v.url);
+    if (alias && jellyfinItemIds(alias, type).includes(itemId)) for (const v of added) fromAlias.add(v.url);
     listed = listed!.concat(added.map((v) => ({ url: v.url, behaviorHints: { filename: v.filename, videoSize: v.size } })));
     if (!named()) continue;
-    count("sync.jellyfinVersions");
+    where = "jellyfin";
+    count("sync.jellyfinVersions", 1, requestContext.getStore()?.link);
     console.log(`sync: ${filename}: in no install URL's list (${had} streams); it is among the ${versions.length} versions AIOStreams' Jellyfin server holds for the title`);
     break;
   }
+  // An episode the server files under an id not rebuilt above: once it plays, the account's session
+  // list names the item, among the apps playing an episode of this show. The server holds that item's
+  // versions for the app, so asking for them starts no search while they are kept.
+  if (!named() && token) {
+    const shows = [videoId, alias].flatMap((id) => (id ? jellyfinSeriesIds(id, type, otherShows) : []));
+    const playing = shows.length ? await jellyfinPlaying(aiostreamsUrl, token, STREAM_LOOKUP_TIMEOUT_MS).catch(() => undefined) : undefined;
+    const asked = new Set(itemIds);
+    for (const app of playing ?? []) {
+      if (app.seriesId === undefined || !shows.includes(app.seriesId) || asked.has(app.itemId) || asked.size >= itemIds.length + MAX_PLAYING_ITEMS) continue;
+      asked.add(app.itemId);
+      count("api.aiostreams.jellyfin");
+      const versions = await jellyfinVersions(aiostreamsUrl, token, app.itemId, STREAM_LOOKUP_TIMEOUT_MS, viewer).catch(() => undefined);
+      if (!versions) continue;
+      const had = listed!.length;
+      listed = listed!.concat(versions.filter((v) => !listed!.some((l) => l.url === v.url)).map((v) => ({ url: v.url, behaviorHints: { filename: v.filename, videoSize: v.size } })));
+      if (!named()) continue;
+      where = "jellyfin";
+      count("sync.jellyfinPlayingItem", 1, requestContext.getStore()?.link);
+      console.log(`sync: ${filename}: in no list asked for by its ids (${had} streams); it is among the ${versions.length} versions AIOStreams' Jellyfin server holds for the item ${app.app} is playing`);
+      break;
+    }
+  }
+  if (where) noteFoundIn(filename, where);
   const out: StreamCandidate[] = [];
   const listedNames: ReadonlySet<string> = new Set(listed!.map((s) => bareName(s.behaviorHints!.filename!)));
   const add = (streams: Listed[], how: StreamCandidate["how"]) => {
@@ -2986,14 +3039,34 @@ export async function lookUpStream(aiostreamsUrl: string, videoId: string, type:
   return (await streamCandidates(aiostreamsUrl, videoId, type, filename))[0]?.url;
 }
 
+/** Items the account's apps are playing whose versions are asked for, at most: a household plays few episodes of one show at once. */
+const MAX_PLAYING_ITEMS = 3;
+
+/**
+ * The other ids an anime episode's show is known by ("mal:1000"), and the episode's place in each IMDb
+ * show the anime lists file it under ("tt1:3:12"), read from the Kitsu id among the episode's ids;
+ * none for anything else.
+ */
+export async function animeShowIds(ids: Array<string | undefined>, type: string): Promise<string[]> {
+  const own = type === "series" ? ids.map((id) => (id ? /^kitsu:(\d{1,9}):(\d{1,4})$/.exec(id) : null)).find(Boolean) : undefined;
+  if (!own) return [];
+  const [shows, places] = await Promise.all([showIdsOfKitsu(Number(own[1])).catch(() => []), placesOfKitsu(Number(own[1]), Number(own[2])).catch(() => [])]);
+  return [...shows, ...places];
+}
+
 /** Listed streams tried for the playing file, at most, each with one 1-byte read. */
 const MAX_CANDIDATES = 4;
 
-/** An IMDb episode's id as the anime lists number it ("tt1:2:12" -> "kitsu:1000:37"); undefined for anything else. */
-async function animeEpisodeId(videoId: string): Promise<string | undefined> {
+/**
+ * An anime episode's other id: an IMDb episode's as the anime lists number it ("tt1:2:12" ->
+ * "kitsu:1000:37"), and an anime list's as IMDb numbers it ("kitsu:1000:37" -> "tt1:2:12"); undefined
+ * for anything else.
+ */
+export async function animeEpisodeId(videoId: string): Promise<string | undefined> {
   const own = /^(tt\d+):(\d+):(\d+)$/.exec(videoId);
-  if (!own) return undefined;
-  return kitsuEpisode(own[1], Number(own[2]), Number(own[3]));
+  if (own) return kitsuEpisode(own[1], Number(own[2]), Number(own[3]));
+  const mapped = await kitsuToImdb(videoId);
+  return mapped?.season !== undefined && mapped.episode !== undefined ? `${mapped.imdbId}:${mapped.season}:${mapped.episode}` : undefined;
 }
 
 /**
@@ -3007,10 +3080,10 @@ async function animeEpisodeId(videoId: string): Promise<string | undefined> {
  * for a minute later, and two lists a second apart differed. It is asked again after each of `waits`
  * before the file counts as unlisted. A release AIOStreams replaces with another when its link is
  * opened is still found by its name: its link serves the one that plays (standInFile).
- * An anime episode asked for by its IMDb id has a second id, the one the anime lists give it
+ * An anime episode has two ids, IMDb's ("tt1:2:12") and the one the anime lists give it
  * ("kitsu:1000:37"), and AIOStreams keeps a list for each (streamCandidates' `alias`): a player's
- * server that lists anime by Kitsu ids shows that list, while the subtitle request it sends carries the
- * IMDb id. And an IMDb episode's list places a file numbered with no season ("Show 037") by counting
+ * server can show the list by one while the subtitle request it sends carries the other, in either
+ * direction. And an IMDb episode's list places a file numbered with no season ("Show 037") by counting
  * the earlier seasons' episodes, which AIOStreams does with an episode 0 a listing carries in one
  * answer and without it in the next, one episode apart; the anime's own number needs no count. So a
  * file its own list lacks is asked for by that id too, once, at each place before the next.
@@ -3041,10 +3114,20 @@ function whenLookupMissed(filename: string): Promise<void> {
 }
 
 export async function lookUpStreamAgain(aiostreamsUrl: string, videoId: string, type: string, filename: string, waits: number[] = LOOKUP_RETRY_MS): Promise<string | undefined> {
+  // Counted for the configuration asking (the dashboard's setup check): a play's file looked for, and
+  // one that no list named in any ask. A file a list names whose link serves something else isn't one.
+  // What it lacked is counted only where a step is missing: no ID and password, or nothing but its own
+  // install URL to ask with (no linked app, no other URL saved). With another URL asked too, the miss
+  // has no setup step to name.
+  const link = waits.length > 0 ? requestContext.getStore()?.link : undefined;
+  if (waits.length > 0) count("sync.fileLookups", 1, link);
+  let named = false;
+  // The episode's other id: lists are asked for by it once, where a list by the episode's own id lacks
+  // the file; on asking again it only names the episode to AIOStreams' Jellyfin server.
+  const alias = waits.length > 0 && type === "series" ? await animeEpisodeId(videoId).catch(() => undefined) : undefined;
   for (let attempt = 0; ; attempt++) {
-    // The anime lists' id for the episode, asked for where a list by the episode's own id lacks the file.
-    const alias = attempt === 0 && waits.length > 0 && type === "series" ? await animeEpisodeId(videoId).catch(() => undefined) : undefined;
-    const candidates = attempt === 0 ? await streamCandidates(aiostreamsUrl, videoId, type, filename, alias) : await streamCandidates(aiostreamsUrl, videoId, type, filename).catch(() => []);
+    const candidates = attempt === 0 ? await streamCandidates(aiostreamsUrl, videoId, type, filename, alias) : await streamCandidates(aiostreamsUrl, videoId, type, filename, alias, false).catch(() => []);
+    if (candidates.some((candidate) => (candidate.how === "name" || candidate.how === "inner") && candidate.remembered === undefined)) named = true;
     for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
       const url = await openPlayable(candidate, filename);
       if (!url) continue;
@@ -3060,7 +3143,15 @@ export async function lookUpStreamAgain(aiostreamsUrl: string, videoId: string, 
       }
       return url;
     }
-    if (attempt >= waits.length) return undefined;
+    if (attempt >= waits.length) {
+      if (waits.length > 0 && !named) {
+        count("sync.inNoList", 1, link);
+        const has = accountSetUp(aiostreamsUrl);
+        if (!has.signIn) count("sync.inNoList.noSignIn", 1, link);
+        else if (has.linkedUrls === 0 && otherInstallUrls(aiostreamsUrl).length === 0) count("sync.inNoList.noOtherUrl", 1, link);
+      }
+      return undefined;
+    }
     if (attempt === 0) {
       forgetOld(firstMisses, (at) => at, UNLISTED_MS);
       firstMisses.set(filename, Date.now());

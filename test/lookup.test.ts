@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { countedToday } from "../src/stats.js";
 import { forgetInstallUrls, noteInstallUrls } from "../src/installUrls.js";
-import { fileName, fileRef, forgetStandIns, forgetStreams, LINK_OPEN_TIMEOUT_MS, lookUpStream, lookUpStreamAgain, sameFileRef, servedName, streamCandidates } from "../src/sync.js";
+import { fileFoundIn, fileName, fileRef, forgetStandIns, forgetStreams, LINK_OPEN_TIMEOUT_MS, lookUpStream, lookUpStreamAgain, sameFileRef, servedName, streamCandidates } from "../src/sync.js";
 
 const AIO = "http://aiostreams:3000/stremio/uuid/pass/manifest.json";
 const PLAYED = "Show.S01E07.2160p.ATVP.WEB-DL.DDPA5.1.HDR.HEVC-TEAM";
@@ -87,6 +87,13 @@ describe("a file in the list another of the configuration's install URLs gets", 
     const found = await streamCandidates(AIO, "tt0000006:1:7", "series", PLAYED);
     expect(found.map((c) => [c.url, c.how, c.remembered])).toEqual([[stream(`${PLAYED}.mkv`).url, "name", undefined]]);
     expect(fetch.mock.calls.map((c) => String(c[0]).includes("/pass-copy/"))).toEqual([false, true]);
+    // Remembered as found there, and as found in its own list once that has it.
+    expect(fileFoundIn(PLAYED)).toBe("other");
+    forgetStreams();
+    site(true);
+    await streamCandidates(AIO, "tt0000006:1:7", "series", PLAYED);
+    expect(fileFoundIn(PLAYED)).toBe("own");
+    expect(fileFoundIn("Show.S01E08.Never.Looked.For.mkv")).toBeUndefined();
   });
 
   it("asks only the first URL when its list has the file, or when the configuration has no other", async () => {
@@ -204,14 +211,29 @@ describe("finding the playing file in AIOStreams", () => {
   });
 
   it("gives up after the last wait when the file is in none of the lists", async () => {
+    const counted = () => ["sync.fileLookups", "sync.inNoList", "sync.inNoList.noSignIn", "sync.inNoList.noOtherUrl"].map(countedToday);
+    const before = counted();
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => list("Show.S01E07.XviD-CLAN"));
     expect(await lookUpStreamAgain(AIO, "tt0000005:1:7", "series", PLAYED, [1, 1])).toBeUndefined();
     expect(lists(fetch)).toBe(3);
+    // Counted once for the play, as a file no list named, asked for with no ID and password kept.
+    expect(counted()).toEqual([before[0] + 1, before[1] + 1, before[2] + 1, before[3]]);
     // Found at once: no second look.
     fetch.mockClear();
     fetch.mockImplementation(async () => list(`${PLAYED}.mkv`));
     expect(await lookUpStreamAgain(AIO, "tt0000005:1:7", "series", PLAYED, [1, 1])).toBeDefined();
     expect(lists(fetch)).toBe(1);
+    expect(counted()).toEqual([before[0] + 2, before[1] + 1, before[2] + 1, before[3]]);
+  });
+
+  it("doesn't count a file a list names, whose link serves a stand-in, as one in no list", async () => {
+    const played = fileRef(PLAYED, "1986148202");
+    const before = [countedToday("sync.fileLookups"), countedToday("sync.inNoList")];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).includes("/stream/") ? list(`${PLAYED}.mkv`) : new Response(new Uint8Array(1), { status: 206, headers: { "content-range": "bytes 0-0/20000" } })
+    );
+    expect(await lookUpStreamAgain(AIO, "tt0000005:1:7", "series", played, [1, 1])).toBeUndefined();
+    expect([countedToday("sync.fileLookups"), countedToday("sync.inNoList")]).toEqual([before[0] + 1, before[1]]);
   });
 
   it("picks the same-sized file when two listed files share a name, and keeps working without a size", async () => {

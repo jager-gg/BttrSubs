@@ -55,6 +55,8 @@ export interface AnimeLists {
   kitsuOfAnidb: Map<number, number>;
   /** Every Kitsu entry the lists file under an IMDb id, a film's among them: the whole of a show's entries (ids.ts, seasonMap). */
   kitsuOfImdb: Map<string, Array<{ kitsuId: number; film: boolean }>>;
+  /** The other ids a Kitsu entry is known by, each as a catalog writes its show id ("tt0000100", "mal:1000", "tvdb:2000"). */
+  showIdsOfKitsu: Map<number, string[]>;
 }
 
 const attributes = (text: string) => Object.fromEntries([...text.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
@@ -85,13 +87,18 @@ export function readXml(xml: string): Pick<AnimeLists, "byTvdb" | "byAnidb"> {
  * entry's Kitsu id, and every Kitsu entry filed under an IMDb id. A film or an entry of no kind that
  * names the IMDb id first doesn't hide the series.
  */
-export function readJson(json: string): Pick<AnimeLists, "tvdbOfImdb" | "kitsuOfAnidb" | "kitsuOfImdb"> {
+export function readJson(json: string): Pick<AnimeLists, "tvdbOfImdb" | "kitsuOfAnidb" | "kitsuOfImdb" | "showIdsOfKitsu"> {
   const tvdbOfImdb = new Map<string, number>();
   const kitsuOfAnidb = new Map<number, number>();
   const kitsuOfImdb = new Map<string, Array<{ kitsuId: number; film: boolean }>>();
-  for (const item of JSON.parse(json) as Array<{ type?: string; anidb_id?: number; kitsu_id?: number; tvdb_id?: number; imdb_id?: string | string[] }>) {
+  const showIdsOfKitsu = new Map<number, string[]>();
+  for (const item of JSON.parse(json) as Array<{ type?: string; anidb_id?: number; kitsu_id?: number; tvdb_id?: number; imdb_id?: string | string[]; mal_id?: number; anilist_id?: number; simkl_id?: number; themoviedb_id?: number | { tv?: number } }>) {
     if (item.anidb_id && item.kitsu_id) kitsuOfAnidb.set(item.anidb_id, item.kitsu_id);
     if (item.kitsu_id) {
+      const tmdb = typeof item.themoviedb_id === "number" ? item.themoviedb_id : item.themoviedb_id?.tv;
+      const known: Array<[string, unknown]> = [["mal", item.mal_id], ["anilist", item.anilist_id], ["anidb", item.anidb_id], ["tvdb", item.tvdb_id], ["tmdb", tmdb], ["simkl", item.simkl_id]];
+      const imdbIds = [item.imdb_id ?? []].flat().filter((id) => /^tt\d+$/.test(String(id)));
+      showIdsOfKitsu.set(item.kitsu_id, [...imdbIds, ...known.filter(([, id]) => typeof id === "number" && Number.isInteger(id) && id > 0).map(([kind, id]) => `${kind}:${id}`)]);
       for (const imdb of [item.imdb_id ?? []].flat()) {
         if (!imdb) continue;
         const entries = kitsuOfImdb.get(imdb) ?? [];
@@ -104,7 +111,7 @@ export function readJson(json: string): Pick<AnimeLists, "tvdbOfImdb" | "kitsuOf
       if (imdb && !tvdbOfImdb.has(imdb)) tvdbOfImdb.set(imdb, item.tvdb_id);
     }
   }
-  return { tvdbOfImdb, kitsuOfAnidb, kitsuOfImdb };
+  return { tvdbOfImdb, kitsuOfAnidb, kitsuOfImdb, showIdsOfKitsu };
 }
 
 /** Entries that hold the same TVDB season of one show, the earliest first. */
@@ -248,6 +255,28 @@ export async function animeLists(): Promise<AnimeLists | undefined> {
 export async function animeEpisode(imdbId: string, season: number, episode: number): Promise<ReturnType<typeof placeEpisode>> {
   const lists = await animeLists();
   return lists ? placeEpisode(lists, imdbId, season, episode) : undefined;
+}
+
+/** The other ids a Kitsu entry's show is known by ("mal:1000"), once the lists are in; none before, or for an entry they don't hold. */
+export async function showIdsOfKitsu(kitsuId: number): Promise<string[]> {
+  return (await animeLists())?.showIdsOfKitsu.get(kitsuId) ?? [];
+}
+
+/**
+ * Where the lists place a Kitsu entry's episode in each IMDb show they file the entry under, in TVDB
+ * order ("tt0000100:3:12"): the season and episode a catalog built from the same lists gives it. None
+ * before the lists are in, or for an entry or episode they don't place.
+ */
+export async function placesOfKitsu(kitsuId: number, episode: number): Promise<string[]> {
+  const lists = await animeLists();
+  if (!lists) return [];
+  const out: string[] = [];
+  for (const imdbId of lists.showIdsOfKitsu.get(kitsuId) ?? []) {
+    if (!/^tt\d+$/.test(imdbId)) continue;
+    const at = showEntries(lists, imdbId).find((entry) => entry.kitsuId === kitsuId)?.place(episode);
+    if (at) out.push(`${imdbId}:${at[0]}:${at[1]}`);
+  }
+  return out;
 }
 
 /** Reads the lists at start, so the first anime asked for doesn't wait for them. */

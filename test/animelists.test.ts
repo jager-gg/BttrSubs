@@ -59,6 +59,13 @@ const JSON_LIST = JSON.stringify([
 describe("anime episodes placed by the anime lists", () => {
   const read = () => ({ ...lists.readXml(XML), ...lists.readJson(JSON_LIST) });
 
+  it("keeps the other ids each entry is known by, written the way a catalog writes a show id", () => {
+    const more = lists.readJson(JSON.stringify([{ type: "TV", kitsu_id: 50, mal_id: 5000, anilist_id: 5001, anidb_id: 500, tvdb_id: 5002, themoviedb_id: { tv: 5003 }, simkl_id: 5004 }, { type: "TV", kitsu_id: 51, themoviedb_id: 5100, imdb_id: ["tt0005100"] }, { type: "TV", kitsu_id: 52 }]));
+    expect(more.showIdsOfKitsu.get(50)).toEqual(["mal:5000", "anilist:5001", "anidb:500", "tvdb:5002", "tmdb:5003", "simkl:5004"]);
+    expect(more.showIdsOfKitsu.get(51)).toEqual(["tt0005100", "tmdb:5100"]);
+    expect(more.showIdsOfKitsu.get(52)).toEqual([]);
+  });
+
   it("numbers a run straight through: season 1 before every range at its own numbers, each later season by its range", () => {
     const l = read();
     expect(lists.placeEpisode(l, "tt0000100", 1, 5)).toEqual({ anidbId: 100, episode: 5, kitsuId: 10, run: true });

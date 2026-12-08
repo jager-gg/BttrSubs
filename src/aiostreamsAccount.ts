@@ -27,7 +27,8 @@ interface Session {
   password: string;
   token?: string;
   refusedAt?: number;
-  linked?: { urls: string[]; at: number };
+  /** `held`: how many install URLs of this account the linked apps hold, the one asked with included. */
+  linked?: { urls: string[]; at: number; held: number };
 }
 const sessions = new Map<string, Session>();
 
@@ -79,6 +80,17 @@ function refused(first: string, session: Session, where: string): void {
   console.log(`sync: AIOStreams refused the saved password (${where}) for the account ${accountIn(first)?.uuid.slice(0, 8)}: it is left alone for an hour. Save the configuration again with the current password`);
 }
 
+/**
+ * What a configuration has for finding a player's list, as it stands: whether an ID and password are
+ * kept, and how many install URLs its linked apps held when they were last read (undefined before a
+ * read). For counting what a play that was in no list lacked.
+ */
+export function accountSetUp(first: string): { signIn: boolean; linkedUrls?: number } {
+  const signIn = Boolean(passwordOf(first) && accountIn(first));
+  const linked = sessions.get(first)?.linked;
+  return { signIn, ...(signIn && linked ? { linkedUrls: linked.held } : {}) };
+}
+
 /** A linked app as AIOStreams lists it: its platform, how its last push went, and the install URLs it put there. */
 export interface LinkedApp {
   platform: string;
@@ -122,13 +134,15 @@ export async function linkedInstallUrls(first: string, timeoutMs: number): Promi
   }
   if (!Array.isArray(apps)) return [];
   const urls: string[] = [];
+  let held = 0;
   for (const url of apps.flatMap((app) => app.urls)) {
     const match = /^https?:\/\/[^/]+(\/stremio\/([^/\s]+)\/[^/\s]+\/manifest\.json)$/.exec(url);
     if (!match || match[2].toLowerCase() !== uuid.toLowerCase()) continue;
+    held += 1;
     const reached = `${origin}${match[1]}`;
     if (reached !== first && !urls.includes(reached)) urls.push(reached);
   }
-  session.linked = { urls, at: Date.now() };
+  session.linked = { urls, at: Date.now(), held };
   return urls;
 }
 

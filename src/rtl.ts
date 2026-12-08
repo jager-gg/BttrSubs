@@ -145,12 +145,51 @@ export function eventReadRightToLeft(text: string): string | undefined {
   return wrapped ? out.join("") : undefined;
 }
 
-/** A script with its right-to-left lines wrapped as right-to-left text (eventReadRightToLeft); undefined when it has none to wrap. */
+/** A mark that closes a sentence and has no direction of its own, and a dash that opens a speaker's line. */
+const CLOSES = /[.!\u2026:]/;
+const DASH = /[-\u2013\u2014]/;
+
+/**
+ * Whether right-to-left subtitles are typed in reading order: more of their lines open with a dash or
+ * close with a sentence's mark than the other way round.
+ *
+ * Subtitles without direction marks come typed one of two ways. In reading order, a line's first
+ * character is the first read: the dash that opens it comes first, the full stop last. Or for a
+ * renderer that lays every line out left to right, which puts a line's edge punctuation on the side
+ * it is typed on: the full stop is typed first so that it stands at the left, where the sentence
+ * ends, and the dash last. Those read right as typed on such a renderer, and wrapped as right-to-left
+ * text they would stand turned round. A line that does both, or neither, tells nothing.
+ * Calibration (62 cached subtitles without direction marks, 20 right-to-left lines or more each): in
+ * 50 of them 90 to 100% of the telling lines are typed for a left-to-right layout, in 12 of them 40%
+ * or fewer, in none a share between.
+ */
+export function typedInReadingOrder(events: string[]): boolean {
+  let reading = 0;
+  let forLeftToRight = 0;
+  for (const event of events) {
+    for (const part of event.replace(/\{[^}]*\}/g, "").split(/\\[Nn]/)) {
+      const line = part.trim();
+      if (!line || !startsRightToLeft(line)) continue;
+      const [first, last] = [line[0], line[line.length - 1]];
+      const turned = CLOSES.test(first) || DASH.test(last);
+      const asRead = DASH.test(first) || CLOSES.test(last);
+      if (asRead && !turned) reading++;
+      else if (turned && !asRead) forLeftToRight++;
+    }
+  }
+  return reading > forLeftToRight;
+}
+
+/**
+ * A script with its right-to-left lines wrapped as right-to-left text (eventReadRightToLeft); undefined
+ * when it has none to wrap, or isn't typed in reading order (typedInReadingOrder).
+ */
 export function readRightToLeft(script: string): { text: string; lines: number } | undefined {
   if (!RTL.test(script)) return undefined;
   const parsed = parseScript(script);
   if (!parsed) return undefined;
   const tx = at(parsed.eventFormat, "Text");
+  if (!typedInReadingOrder(parsed.events.filter((event) => event.kind === "Dialogue").map((event) => event.values[tx] ?? ""))) return undefined;
   let lines = 0;
   for (const event of parsed.events) {
     if (event.kind !== "Dialogue") continue;

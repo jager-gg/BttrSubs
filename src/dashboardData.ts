@@ -238,7 +238,7 @@ export function dashboardSettings(views: SettingView[] = settingsView()): Dashbo
       help: "Once a day, asks GitHub whether a newer BttrSubs is out, and says so in the sidebar. It sends nothing about this server. Updating is still yours to do.",
       kind: "toggle",
       switchLabel: "Ask GitHub once a day",
-      onText: "On: a newer release shows in the sidebar. Nothing about this server is sent.",
+      onText: "On: a newer release shows in the sidebar.",
       offText: "Off: nothing is asked. New releases are on the project's releases page."
     }
   };
@@ -349,6 +349,8 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
   const week = view.days.slice(0, 7);
   const weekTotal: Counters = {};
   for (const day of week) for (const [k, v] of Object.entries(day.total)) weekTotal[k] = (weekTotal[k] ?? 0) + v;
+  /** One configuration's week of a counter. */
+  const weekOfLink = (id: string, name: string): number => week.reduce((n, day) => n + (day.links[id]?.[name] ?? 0), 0);
   const today = view.days[0];
 
   const days = view.days.map((d) => ({
@@ -545,7 +547,7 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
         .filter((c) => c.known)
         .map((c) => {
           const set = view.settings[c.id];
-          return { id: c.id, name: c.name, sync: Boolean(set?.aiostreams), syncPassword: set?.syncPassword ?? false, entryTimeoutMs: set?.entryTimeoutMs, hideUnsynced: c.hideUnsynced, readPictures: c.readPictures, skipEmbedded: c.skipEmbedded, textEmbeddedOnly: c.textEmbeddedOnly, openSubtitles: c.sources.includes("OpenSubtitles"), allowMachine: c.allowMachine };
+          return { id: c.id, name: c.name, sync: Boolean(set?.aiostreams), syncPassword: set?.syncPassword ?? false, entryTimeoutMs: set?.entryTimeoutMs, hideUnsynced: c.hideUnsynced, readPictures: c.readPictures, skipEmbedded: c.skipEmbedded, textEmbeddedOnly: c.textEmbeddedOnly, openSubtitles: c.sources.includes("OpenSubtitles"), allowMachine: c.allowMachine, fileLookups: weekOfLink(c.id, "sync.fileLookups"), inNoList: weekOfLink(c.id, "sync.inNoList"), inNoListNoSignIn: weekOfLink(c.id, "sync.inNoList.noSignIn"), inNoListNoOtherUrl: weekOfLink(c.id, "sync.inNoList.noOtherUrl") };
         }),
       keys: keys.map((k) => ({ id: k.id, service: k.service, weekCalls: k.weekCalls, refused: k.refused }))
     }),

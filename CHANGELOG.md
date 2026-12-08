@@ -2,6 +2,14 @@
 
 Each version is a tag (`v1.0.0`) with an image on GitHub's registry (`ghcr.io/jager-gg/bttrsubs:1.0.0`, `:1.0`, `:1` and `:latest`). Versions follow [semantic versioning](https://semver.org): a major version can need a step when upgrading, and its section says which.
 
+## [1.6.1]
+
+Nothing to do when upgrading.
+
+- **Subtitles:** fixes for right-to-left punctuation and for first-play sync in Jellyfin apps.
+- **Dashboard:** Setup and Activity say more about what was played and what couldn't be found.
+- **Docs:** a new cache setting to turn on if you run your own AIOStreams.
+
 ## [1.6.0]
 
 Subtitles sit closer on your file, picture subtitles can be read as text, and the dashboard checks your setup. Nothing to do when upgrading.

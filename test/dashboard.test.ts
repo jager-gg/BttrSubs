@@ -791,6 +791,41 @@ describe("clearing errors and activity", () => {
     expect(data.days[0].errors).toBeGreaterThan(0);
   });
 
+  it("adds what answered after a request to the row that request left, and to no other", async () => {
+    const link = makeLink("abab0018").id;
+    stats.noteActivity({ link, kind: "download", what: "English · Placeholder Show S1E09", result: "synced", ms: 50, req: "req-a", detail: { foundIn: "own" } });
+    stats.noteActivity({ link, kind: "download", what: "Arabic · Placeholder Show S1E09", result: "synced", ms: 40, req: "req-b" });
+    stats.amendActivity("req-a", { app: "Player App", device: "Living room", appVersion: "2.3.4" });
+    stats.amendActivity("req-b", {});
+    stats.amendActivity("req-none", { app: "Player App" });
+    const rows = (await dataOf()).activity.filter((a) => a.what.includes("Placeholder Show S1E09"));
+    expect(rows.find((a) => a.what.startsWith("English"))?.detail).toMatchObject({ foundIn: "own", app: "Player App", device: "Living room", appVersion: "2.3.4" });
+    expect(rows.find((a) => a.what.startsWith("Arabic"))?.detail?.app).toBeUndefined();
+  });
+
+  it("counts a download that repeats the one before it on that row, and keeps any other apart", async () => {
+    const link = makeLink("abab0019").id;
+    const pick = (what: string, ref: string, req: string, result = "synced") =>
+      stats.noteActivity({ link, kind: "download", what, result, ms: 40, req, detail: { ref, source: "SubSource", file: "Show.S01E10.1080p.WEB-TEAM.mkv", size: 1000 } });
+    const served = async () => (await stats.statsView("t")).linkWeek?.[link]?.served;
+    // The same subtitle from before the window is a pick of its own.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 6000);
+    pick("Arabic · Placeholder Show S1E10", "ss502", "req-0");
+    clock.mockRestore();
+    pick("English · Placeholder Show S1E10", "ss501", "req-1");
+    pick("English · Placeholder Show S1E10", "ss501", "req-2");
+    // Another subtitle and another result are rows of their own.
+    pick("Arabic · Placeholder Show S1E10", "ss502", "req-3");
+    pick("English · Placeholder Show S1E10", "ss501", "req-4", "not synced");
+    const rows = async () => (await dataOf()).activity.filter((a) => a.what.includes("Placeholder Show S1E10"));
+    expect((await rows()).map((a) => [a.what.split(" ")[0], a.result, a.times ?? 1])).toEqual([["English", "not synced", 1], ["Arabic", "synced", 1], ["English", "synced", 2], ["Arabic", "synced", 1]]);
+    // Every request still counts as a subtitle served.
+    expect(await served()).toBe(5);
+    // What answers after the second request lands on the row that stands for it.
+    stats.amendActivity("req-2", { app: "Player App" });
+    expect((await rows())[2].detail?.app).toBe("Player App");
+  });
+
   it("clears the activity log after a confirm, keeps the week's totals, and can be undone", async () => {
     const link = makeLink("abab0008").id;
     stats.noteActivity({ link, kind: "download", what: "English · Placeholder Film (2020)", result: "synced", ms: 700 });

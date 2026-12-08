@@ -128,4 +128,22 @@ describe("the setup check", () => {
     expect(found.map((x) => x.title)).toEqual(["1a2b3c4d/aaaaaa: picture subtitles are never read", "Phone: picture subtitles are never read"]);
     expect(new Set(found.map((x) => x.id)).size).toBe(2);
   });
+
+  it("names what a configuration lacks when a played file was in none of its lists", () => {
+    // Nothing missed, or missed with everything in place: nothing to say.
+    expect(ids(facts({ configs: [config({ fileLookups: 40 })] }))).toEqual([]);
+    expect(ids(facts({ configs: [config({ fileLookups: 40, inNoList: 3 })] }))).toEqual([]);
+    const unsigned = setupFindings(facts({ configs: [config({ syncPassword: false, fileLookups: 40, inNoList: 3, inNoListNoSignIn: 3 })] }));
+    expect(unsigned.map((x) => [x.id, x.level, x.go])).toEqual([["file-in-no-list:1a2b3c4d/aaaaaa", "warn", "configs"]]);
+    expect(unsigned[0].found).toContain("3 of the 40 files played this week were in none of the lists");
+    expect(unsigned[0].fix).toContain("ID and password");
+    const alone = setupFindings(facts({ configs: [config({ fileLookups: 12, inNoList: 1, inNoListNoOtherUrl: 1 })] }));
+    expect(alone[0].found).toContain("1 of the 12 files played this week was in none");
+    expect(alone[0].found).toContain("no other install URL is saved here");
+    // Which app played it isn't known, so each step is named for the app it serves.
+    expect(alone[0].fix).toContain("If it is played from Stremio");
+    expect(alone[0].fix).toContain("If it is played through AIOMetadata");
+    // Without sync there is no list to be in.
+    expect(ids(facts({ configs: [config({ sync: false, syncPassword: false, inNoList: 2, inNoListNoSignIn: 2 })] }))).toEqual([]);
+  });
 });

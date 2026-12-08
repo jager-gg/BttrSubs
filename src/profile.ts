@@ -628,6 +628,8 @@ export interface LinkSummary {
   syncPassword: boolean;
   /** The timeout of this server's entry in its AIOStreams, as last read (entryTimeoutOf). */
   entryTimeoutMs?: number;
+  /** How many more install URLs of its AIOStreams it holds besides the first. */
+  otherUrls: number;
   allowMachine: boolean;
   hearingImpaired: Settings["hearingImpaired"];
   skipEmbedded: boolean;
@@ -670,6 +672,7 @@ export function linkSummary(token: string): LinkSummary | undefined {
     aiostreams: s.aiostreams ? parseAiostreamsUrl(s.aiostreams)?.origin.replace(/^https?:\/\//, "") : undefined,
     syncPassword: Boolean(s.aiostreams && s.aiostreamsPassword),
     ...(s.aiostreams && s.aiostreamsPassword ? { entryTimeoutMs: entryTimeoutOf(profileFromSettings(s, token).aiostreamsUrl, s.aiostreamsPassword) } : {}),
+    otherUrls: s.aiostreams ? (s.aiostreamsAlso?.length ?? 0) : 0,
     allowMachine: s.allowMachine,
     hearingImpaired: s.hearingImpaired,
     skipEmbedded: s.keepEmbedded !== true,

@@ -2,9 +2,21 @@
  * The pick among a track's ranked subtitles by how closely each sits on the playing file (closer.ts),
  * and the search for it that a list starts and a download asks after.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { rm } from "node:fs/promises";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { CLOSE_NEAR, closerOf, closerSearch, closerThan, forgetCloser, noteWon, releaseOf, wonBefore } from "../src/closer.js";
 import { nearShare } from "../src/sync.js";
+
+// A cache folder of this file's own, set before anything loads src/config.ts (which reads CACHE_DIR once):
+// what sat on a file's lines is kept on disk, and one run's records mustn't meet the next run's.
+const CACHE = vi.hoisted(() => {
+  process.env.CACHE_DIR = ".cache-closer-test";
+  return ".cache-closer-test";
+});
+const emptied = () => rm(path.join(process.cwd(), CACHE), { recursive: true, force: true });
+beforeAll(emptied);
+afterAll(emptied);
 
 afterEach(() => forgetCloser());
 

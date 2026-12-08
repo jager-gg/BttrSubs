@@ -18,28 +18,28 @@ How long a subtitle list may take before it answers with what it has, from 2,000
 
 - A list can take 1.5 s longer (`FILE_WAIT_MS`): on a first play, and when a source used the whole time and the tracks are still being timed to the file. This addon's timeout in AIOStreams (7,000 ms unless changed) must be at least the budget plus 2,500 ms, or AIOStreams drops the whole list. **Add to AIOStreams** on the configure page sets it to the budget plus 3,000 ms (11,000 ms unless either is changed); the page names the same number for adding the addon by hand.
 - A longer budget waits for slow sources, and playback starts later.
-- A source that answers after the list has been sent isn't wasted. Its subtitles are tried as fallbacks when the listed ones don't fit the file.
+- When a source answers after the list has been sent, its subtitles are still tried as fallbacks when the listed ones don't fit the file.
 
 ### `FILE_WAIT_MS`
 
 How much longer than `LIST_BUDGET_MS` a list may wait for the playing file to be read and its tracks timed, from 1,500 to 10,000 ms (1,500 unless set).
 
-- Only a file that is slow to open uses it (a large remux, a release its host has to fail over from). Sources are never waited for past the budget, and a list is answered as soon as every track's state is known.
-- With more of it, a slow file's tracks say whether they synced on the first list, where they said "Auto sync"; on those plays the list takes that much longer.
-- A configuration uses only as much of it as its entry's timeout in AIOStreams leaves room for (the budget plus this plus 1,000 ms), so no list is dropped: BttrSubs reads that timeout with the configuration's saved AIOStreams password. Press **Add to AIOStreams** again after setting this; it sets the timeout to the budget plus this plus 1,500 ms. A configuration whose timeout wasn't raised, or that has no password saved, keeps 1,500 ms.
+- Only a file that is slow to open uses it (a large remux, a release its host has to fail over from). BttrSubs never waits for sources past the budget, and answers as soon as it knows every track's state.
+- With more of it, a slow file's tracks say on the first list whether they synced, where they would otherwise say "Auto sync". On those plays the list takes that much longer.
+- A configuration uses only as much of it as its entry's timeout in AIOStreams leaves room for (the budget plus this plus 1,000 ms), so AIOStreams drops no list. BttrSubs reads that timeout with the configuration's saved AIOStreams password. Press **Add to AIOStreams** again after setting this; it sets the timeout to the budget plus this plus 1,500 ms. A configuration whose timeout wasn't raised, or that has no password saved, keeps 1,500 ms.
 
 ### `MAX_SUBTITLES_PER_LANGUAGE`
 
-The most subtitles a configuration may list for one language, from 1 to 3. A configuration lists one unless it asks for more. Each listed subtitle is downloaded and timed on every play.
+The most subtitles a configuration may list for one language, from 1 to 3. A configuration lists one unless it asks for more. BttrSubs downloads and times each listed subtitle on every play.
 
 ### `OPENSUBTITLES_API_KEY`
 
 OpenSubtitles' own API key, one for the whole server. It is free with an account at opensubtitles.com.
 
-- With a key, OpenSubtitles is searched through its own API, which marks machine and AI translations. A configuration with machine translations off then leaves those out.
-- Without a key, the OpenSubtitles V3+ addon is searched. It doesn't carry that mark.
-- Only searches use the key, and searches have no daily limit. Subtitles are still downloaded through OpenSubtitles V3+.
-- Set on the dashboard, it is kept in `settings.json` in the cache folder and used at once. The dashboard says whether a key is set and never shows it.
+- With a key, BttrSubs searches OpenSubtitles through its own API, which marks machine and AI translations. A configuration with machine translations off then leaves those out.
+- Without a key, it searches the OpenSubtitles V3+ addon, which doesn't carry that mark.
+- Only searches use the key, and searches have no daily limit. Downloads still go through OpenSubtitles V3+.
+- A key set on the dashboard is kept in `settings.json` in the cache folder and used at once. The dashboard says whether a key is set and never shows it.
 
 ### `ANIDB_CLIENT` and `ANIDB_CLIENT_VER`
 
@@ -47,11 +47,11 @@ A client registered for AniDB's HTTP API (anidb.net, **Add Project**, then an HT
 
 With both set, an anime that gets no season map from the Anime Kitsu addon gets one from AniDB's titles. A subtitle named for another season is then not taken for the one playing.
 
-AniDB is asked at most once every 4 s and 100 times a day, each anime at most once in 90 days, and not at all for 36 hours after a refusal. Every request is logged.
+BttrSubs asks AniDB at most once every 4 s and 100 times a day, about each anime at most once in 90 days, and not at all for 36 hours after a refusal. It logs every request.
 
 ### `ANIME_TITLES_DATASET`
 
-With no AniDB client set, an anime that gets no season map from the Anime Kitsu addon gets its seasons' titles from the [anime-offline-database](https://github.com/manami-project/anime-offline-database) (ODbL 1.0). It is downloaded from GitHub the first time a show needs it (about 5 MB) and checked again at most once a day.
+With no AniDB client set, an anime that gets no season map from the Anime Kitsu addon gets its seasons' titles from the [anime-offline-database](https://github.com/manami-project/anime-offline-database) (ODbL 1.0). BttrSubs downloads it from GitHub the first time a show needs it (about 5 MB) and checks it again at most once a day.
 
 Its names are looser than AniDB's, so a name that two seasons share is left out. `off` never downloads it.
 
@@ -89,7 +89,7 @@ The timing doesn't change, because the sync runs first. A line left empty is dro
 
 ### Signs & songs with English Dub
 
-For anime. The on-screen text and song lines that a fan release typesets for the episode are shown with English Dub in one ASS script. They come from the release's signs track, or from the signs among its full subtitles, and are timed to the playing file by that release's own dialogue.
+For anime only: the on-screen text and song lines that a fan release typesets for the episode are shown with English Dub in one ASS script. They come from the release's signs track, or from the signs among its full subtitles, and are timed to the playing file by that release's own dialogue.
 
 The dub's own written-out signs and ♪ placeholders give way to them. Where the dub sings a song in English, the release's lines for it are left out.
 

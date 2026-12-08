@@ -78,6 +78,9 @@ export interface Activity {
   detail?: ActivityDetail;
   /** The request's own id: errors noted during it, even after it answered, carry it (ErrorNote.req). */
   req?: string;
+  /** A download that stands for more requests than one (see REPEAT_MS): how many, and the ids of the ones after the first. */
+  times?: number;
+  reqs?: string[];
   /** On a page of the log only, never stored: what failed during the request (its errors, by req). */
   failed?: Array<{ where: string; message: string }>;
 }
@@ -101,6 +104,12 @@ export interface ActivityDetail {
   near?: number;
   /** A fallback sent instead, because the listed one didn't sync to the file. */
   fallback?: string;
+  /** Which of AIOStreams' answers named the playing file (FoundIn in sync.ts), when it was looked for since this server started. */
+  foundIn?: "own" | "linked" | "other" | "jellyfin";
+  /** A download: the app of the account that was playing the title on AIOStreams' own Jellyfin server, with its device and version. */
+  app?: string;
+  device?: string;
+  appVersion?: string;
   /** The playing file's whole name and size in bytes, and the video it is ("tt0000001:1:2"). */
   file?: string;
   size?: number;
@@ -556,9 +565,52 @@ export const ACTIVITY_PHONE_MIN = 10;
 const RECENT_MAX = 600;
 
 /** One finished request, for the activity list (see ACTIVITY_DAYS). */
+/**
+ * A player can read one subtitle more than once as it starts showing it (its player and its page each
+ * fetch it): a download that repeats the one before it, for the same configuration, subtitle and file
+ * with the same result, sent the same way, within this long, is the same pick and is counted on that row.
+ * Calibration (one server's kept log, 125 downloads): of 58 that repeated an earlier one, 23 came
+ * within 2.2 s of it and the next nearest 15 s after.
+ */
+const REPEAT_MS = 5000;
+
+/** Every request a row stands for, by id. */
+const requestsOf = (a: Activity): string[] => [...(a.req ? [a.req] : []), ...(a.reqs ?? [])];
+
 export function noteActivity(entry: Omit<Activity, "at">): void {
+  const now = Date.now();
+  if (entry.kind === "download" && entry.detail?.ref) {
+    const tag = tagFor(entry.link);
+    const same = activity.find(
+      (a) =>
+        now - a.at < REPEAT_MS &&
+        a.kind === "download" &&
+        a.link === entry.link &&
+        a.result === entry.result &&
+        a.what === entry.what &&
+        a.detail?.ref === entry.detail?.ref &&
+        a.detail?.file === entry.detail?.file &&
+        a.detail?.size === entry.detail?.size &&
+        JSON.stringify(a.detail?.sent ?? null) === JSON.stringify(entry.detail?.sent ?? null) &&
+        Boolean(a.debug) === Boolean(tag.debug)
+    );
+    if (same) {
+      same.times = (same.times ?? 1) + 1;
+      if (entry.req) same.reqs = [...(same.reqs ?? []), entry.req];
+      dirty = true;
+      return;
+    }
+  }
   const since = Date.now() - ACTIVITY_DAYS * 86_400_000;
   activity = [{ at: Date.now(), ...entry, ...(entry.detail ? { detail: trimDetail(entry.detail) } : {}), ...tagFor(entry.link) }, ...activity.filter((a) => a.at >= since)].slice(0, ACTIVITY_MAX);
+  dirty = true;
+}
+
+/** Adds to the detail of the row a request left: what was asked beside its work and answered after it. */
+export function amendActivity(req: string, more: ActivityDetail): void {
+  const row = activity.find((a) => a.req === req || a.reqs?.includes(req));
+  if (!row || Object.keys(more).length === 0) return;
+  row.detail = trimDetail({ ...row.detail, ...more });
   dirty = true;
 }
 
@@ -586,7 +638,7 @@ export function activityPage(query: { offset?: number; link?: string; kind?: str
   const failed = failuresByRequest();
   // "Errors": a request that failed, or one during which something failed (a source, say, while the
   // others answered); both since the errors were last cleared.
-  const isError = (a: Activity) => (a.result.startsWith("error") && a.at >= errorCutoff(a.link)) || Boolean(a.req && failed.has(a.req));
+  const isError = (a: Activity) => (a.result.startsWith("error") && a.at >= errorCutoff(a.link)) || requestsOf(a).some((req) => failed.has(req));
   // Debug-tagged requests only when asked for ("Show debug").
   const matching = logged(since).filter((a) => (query.debug || !isDebugEntry(a)) && (!query.link || a.link === query.link) && (!query.kind || (query.kind === "error" ? isError(a) : a.kind === query.kind)));
   // As many as fit the viewer's screen (the page asks), from ACTIVITY_MIN to ACTIVITY_PAGE.
@@ -594,7 +646,7 @@ export function activityPage(query: { offset?: number; link?: string; kind?: str
   // The page starts where the viewer's last page ended (pages are cut by height, so they aren't a fixed size).
   const offset = Math.min(Math.max(0, Math.floor(query.offset ?? 0)), Math.max(0, matching.length - 1));
   const rows = matching.slice(offset, offset + size).map(marked);
-  return { rows: rows.map((a) => (a.req && failed.has(a.req) ? { ...a, failed: failed.get(a.req) } : a)), total: matching.length, offset };
+  return { rows: rows.map((a) => withFailures(a, failed)), total: matching.length, offset };
 }
 
 /**
@@ -605,7 +657,13 @@ export function activityWeek(): Activity[] {
   const failed = failuresByRequest();
   return logged(Date.now() - ACTIVITY_DAYS * 86_400_000)
     .map(marked)
-    .map((a) => (a.req && failed.has(a.req) ? { ...a, failed: failed.get(a.req) } : a));
+    .map((a) => withFailures(a, failed));
+}
+
+/** A row with what failed during the requests it stands for. */
+function withFailures(a: Activity, failed: Map<string, NonNullable<Activity["failed"]>>): Activity {
+  const mine = requestsOf(a).flatMap((req) => failed.get(req) ?? []);
+  return mine.length ? { ...a, failed: mine } : a;
 }
 
 /**
@@ -613,7 +671,7 @@ export function activityWeek(): Activity[] {
  * noted during a request that answered was a source failing while the others carried it.
  */
 export function answeredByRequest(): Map<string, boolean> {
-  return new Map(activity.flatMap((a) => (a.req ? [[a.req, !a.result.startsWith("error")] as const] : [])));
+  return new Map(activity.flatMap((a) => requestsOf(a).map((req) => [req, !a.result.startsWith("error")] as const)));
 }
 
 /** The errors noted during each request, by its id, since the errors were last cleared; each kind once. */
@@ -656,7 +714,7 @@ export function linkWeek(): Record<string, { lists: number; served: number; last
     if (a.at < since || isDebugEntry(a)) continue;
     const mine = (out[a.link] ??= { lists: 0, served: 0, lastSeen: 0 });
     if (a.kind === "list") mine.lists++;
-    else mine.served++;
+    else mine.served += a.times ?? 1;
     mine.lastSeen = Math.max(mine.lastSeen, a.at);
   }
   return out;
@@ -677,8 +735,8 @@ export function sourceWeek(): Record<string, { picked: number; served: number; s
     if (a.kind === "list") for (const t of a.detail?.tracks ?? []) of(t.source).picked++;
     else if (a.detail?.source) {
       const s = of(a.detail.source);
-      s.served++;
-      if (a.result.startsWith("synced") || a.result === "first-pass timing") s.synced++;
+      s.served += a.times ?? 1;
+      if (a.result.startsWith("synced") || a.result === "first-pass timing") s.synced += a.times ?? 1;
     }
   }
   return out;
@@ -1166,7 +1224,7 @@ async function readNames(): Promise<Record<string, string>> {
 export async function statsView(version: string, days = 14): Promise<StatsView> {
   rollover();
   // The requests still in the activity log: an error noted during one of them can link to its row.
-  const inLog = new Set(logged(Date.now() - ACTIVITY_DAYS * 86_400_000).flatMap((a) => (a.req ? [a.req] : [])));
+  const inLog = new Set(logged(Date.now() - ACTIVITY_DAYS * 86_400_000).flatMap(requestsOf));
   // Live numbers: what the container used since the last minute's sample is added to today's
   // view (not saved), and CPU is measured over that same stretch, so nothing waits for a sample.
   const own = await readOwn();

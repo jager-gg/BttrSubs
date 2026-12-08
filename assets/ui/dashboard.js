@@ -642,8 +642,8 @@
       const cue = cueOf(a);
       const kind = a.kind === "list" ? "List" : "Download";
       // A row reads as one sentence to a screen reader, every column named.
-      const said = `${hhmm(a.at)}, ${kind.toLowerCase()}: ${a.what}. Result: ${resultWord(a.result)}. ${labelOf(a.link)}. Took ${took(a.ms)}${a.debug ? ". Test play" : ""}`;
-      return `${head}${i === 0 ? cols : ""}<button class="log-row" type="button" data-row="${state.page * PAGE + i}" aria-label="${esc(said)}"><span class="t">${hhmm(a.at)}</span><span class="what">${breakable(a.what)}${a.debug ? '<span class="dbg">test</span>' : ""}</span><span class="sub"><span class="kind">${kind}</span><span class="res${cue === "error" ? " bad" : ""}"><i class="cue ${a.kind === "list" ? "list" : cue}"></i>${esc(resultWord(a.result))}</span><span class="who">${esc(labelOf(a.link))}</span></span><span class="ms">${took(a.ms)}</span></button>`;
+      const said = `${hhmm(a.at)}, ${kind.toLowerCase()}: ${a.what}. Result: ${resultWord(a.result)}. ${labelOf(a.link)}. Took ${took(a.ms)}${a.times > 1 ? `. Asked for ${n(a.times)} times` : ""}${a.debug ? ". Test play" : ""}`;
+      return `${head}${i === 0 ? cols : ""}<button class="log-row" type="button" data-row="${state.page * PAGE + i}" aria-label="${esc(said)}"><span class="t">${hhmm(a.at)}</span><span class="what">${breakable(a.what)}${a.debug ? '<span class="dbg">test</span>' : ""}</span><span class="sub"><span class="kind">${kind}${a.times > 1 ? ` ×${n(a.times)}` : ""}</span><span class="res${cue === "error" ? " bad" : ""}"><i class="cue ${a.kind === "list" ? "list" : cue}"></i>${esc(resultWord(a.result))}</span><span class="who">${esc(labelOf(a.link))}</span></span><span class="ms">${took(a.ms)}</span></button>`;
     }).join("");
     const q = (state.filter.q ?? "").trim();
     // How many requests the filters leave, said once, in the pager under the list.
@@ -697,9 +697,11 @@
     if (!a) return;
     drawerReturn = from;
     const d = a.detail ?? {};
+    // Which of AIOStreams' answers named the playing file.
+    const FOUND_IN = { own: "In this configuration's own list", linked: "In a linked app's list", other: "In another saved install URL's list", jellyfin: "Among the versions AIOStreams' Jellyfin server holds" };
     const kv = (pairs) => `<dl class="kv">${pairs.filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
     let body = `<div class="diag"><button class="btn primary small" type="button" id="copy-diag-req">${icon("copy")}Copy diagnostics</button><p>Request record, log lines, file state and server status. Excludes keys, passwords, tokens and configuration names.</p></div>`;
-    body += kv([["When", `${dayLabel(a.at)}, ${hhmm(a.at)}`], ["Configuration", esc(labelOf(a.link))], ["Result", `<span class="state"><span class="dot ${cueOf(a) === "error" ? "bad" : ""}"></span>${esc(resultWord(a.result))}</span>`], ["Took", took(a.ms)], ["Asked by", d.client ? `<span class="mono">${esc(d.client)}</span>` : undefined], ["Asked ahead", d.ahead ? "Yes: the next episode, while the one before it started" : undefined], ["Test play", a.debug ? "Yes, left out of the counts" : undefined]]);
+    body += kv([["When", `${dayLabel(a.at)}, ${hhmm(a.at)}`], ["Configuration", esc(labelOf(a.link))], ["Result", `<span class="state"><span class="dot ${cueOf(a) === "error" ? "bad" : ""}"></span>${esc(resultWord(a.result))}</span>`], ["Took", took(a.ms)], ["Asked for", a.times > 1 ? `${n(a.times)} times, within seconds` : undefined], ["Asked by", d.client ? `<span class="mono">${esc(d.client)}</span>` : undefined], ["Asked ahead", d.ahead ? "Yes: the next episode, while the one before it started" : undefined], ["Test play", a.debug ? "Yes, left out of the counts" : undefined]]);
     if (d.tracks?.length) {
       body += `<div class="block"><h3>Tracks sent, best first</h3><ul class="picks">${d.tracks.map((t) => `<li>${srcImg(t.source)}<span><b>${esc(t.lang)}</b> · ${esc(srcLabel(t.source))} <span class="mono">${esc(t.ref)}</span><span class="rel">${breakable(t.release ?? "")}</span></span><span class="chip${t.state === "synced" ? " on" : ""}">${esc(t.state)}</span></li>`).join("")}</ul></div>`;
     }
@@ -714,7 +716,7 @@
         body += `<div class="block"><h3>How it was timed</h3>${kv([["Timing", esc(d.timing)], ["Against", d.reference ? (d.reference === "speech" ? "The voice (speech)" : `The file's ${esc(d.reference)} track`) : undefined], ["Windows", d.windows ? `${d.windows} measured` : undefined], ["Shift range", d.spread && d.spread[0] !== d.spread[1] ? `${d.spread[0]} to ${d.spread[1]} ms` : undefined], ["Lines moved", d.moved ? n(d.moved) : undefined], ["Snapped", d.snapped ? n(d.snapped) : undefined], ["On the file's lines", d.near !== undefined ? `${d.near}% of its lines` : undefined]])}${d.fit !== undefined ? `<div class="fit" title="How much of the file's own subtitle lines this subtitle covers once timed. A dub's wording differs from the file's lines, so it rarely reaches 100%."><span>Fit</span><div class="tube" style="--v:${d.fit / 100}" role="meter" aria-label="Fit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${d.fit}"><i></i></div><b>${d.fit}%</b></div>` : ""}</div>`;
       }
     }
-    if (d.file) body += `<div class="block"><h3>The file played</h3>${kv([["Name", `<span class="mono">${breakable(d.file)}</span>`], ["Size", d.size ? bytes(d.size) : undefined], ["Video", d.video ? `<span class="mono">${esc(d.video)}</span>` : undefined]])}</div>`;
+    if (d.file) body += `<div class="block"><h3>The file played</h3>${kv([["Name", `<span class="mono">${breakable(d.file)}</span>`], ["Size", d.size ? bytes(d.size) : undefined], ["Video", d.video ? `<span class="mono">${esc(d.video)}</span>` : undefined], ["Found", FOUND_IN[d.foundIn]], ["Played on", d.app ? `${esc(d.app)}${d.appVersion ? ` <span class="mono">${esc(d.appVersion)}</span>` : ""}${d.device ? ` · ${esc(d.device)}` : ""}` : undefined]])}</div>`;
     // A file name keeps its own case and breaks at its dots, so it reads as the file it is.
     const parts = a.what.split(" · ");
     const name = parts.pop();

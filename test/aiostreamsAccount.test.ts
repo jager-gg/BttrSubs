@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { accountIn, forgetAccounts, jellyfinToken, linkedInstallUrls, signIn } from "../src/aiostreamsAccount.js";
 import { forgetInstallUrls, noteInstallUrls } from "../src/installUrls.js";
 import { forgetStreams, streamCandidates } from "../src/sync.js";
+import { jellyfinSeriesIds } from "../src/aiostreamsJellyfin.js";
 
 const UUID = "1234abcd-0000-4000-8000-000000000001";
 const AIO = `http://aiostreams:3000/stremio/${UUID}/pass/manifest.json`;
@@ -97,6 +98,45 @@ describe("the install URLs AIOStreams put into linked apps", () => {
     const found = await streamCandidates(AIO, "tt0000007:1:7", "series", PLAYED);
     expect(found[0]).toMatchObject({ url: `https://debrid.example/${PLAYED}.mkv`, how: "name" });
     expect(fetch.mock.calls.map((c) => (String(c[0]).includes("linked-accounts") ? "linked accounts" : String(c[0]).includes("/E2-in-the-app/") ? "the app's" : "first"))).toEqual(["first", "linked accounts", "the app's"]);
+  });
+});
+
+describe("an episode the server files under an id that can't be rebuilt", () => {
+  const ITEM = "b2" + "5".repeat(30);
+  const OTHER = "b2" + "6".repeat(30);
+  /** AIOStreams whose lists lack the file, with a Jellyfin server whose sessions and items are these. */
+  const server = (sessions: unknown[], asked: string[]) => async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/Users/AuthenticateByName")) return json({ AccessToken: "token-1" });
+    if (url.endsWith("/jellyfin/Sessions")) return json(sessions);
+    const item = /\/jellyfin\/Items\/([0-9a-f]{32})\/PlaybackInfo$/.exec(url)?.[1];
+    if (item) {
+      asked.push(item);
+      return item === ITEM ? json({ MediaSources: [{ Path: `https://debrid.example/${PLAYED}.mkv`, Size: 1000, aiostreams: { filename: `${PLAYED}.mkv` } }] }) : json({}, 404);
+    }
+    if (url.includes("/stream/")) return json({ streams: [{ url: "https://debrid.example/other", behaviorHints: { filename: "Show.S01E07.720p-CREW.mkv" } }] });
+    return json({}, 404);
+  };
+  const [SHOW] = jellyfinSeriesIds("tt0000007:1:7", "series");
+
+  it("is found among the versions of the item an app of the account is playing from that show", async () => {
+    noteInstallUrls(AIO, [], PASSWORD);
+    const asked: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(server([{ Client: "BttrSubs" }, { Client: "App", NowPlayingItem: { Id: ITEM, SeriesId: SHOW } }], asked));
+    const found = await streamCandidates(AIO, "tt0000007:1:7", "series", PLAYED);
+    expect(found[0]).toMatchObject({ url: `https://debrid.example/${PLAYED}.mkv`, how: "name" });
+    // The ids rebuilt from the episode's own id come first; the playing item is the last one asked.
+    expect(asked.at(-1)).toBe(ITEM);
+  });
+
+  it("asks for no item an app is playing from another show, or when nothing plays", async () => {
+    noteInstallUrls(AIO, [], PASSWORD);
+    const asked: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(server([{ Client: "App", NowPlayingItem: { Id: OTHER, SeriesId: jellyfinSeriesIds("tt0000008:1:1", "series")[0] } }, { Client: "App", NowPlayingItem: { Id: ITEM } }], asked));
+    const found = await streamCandidates(AIO, "tt0000007:1:7", "series", PLAYED);
+    expect(found.some((c) => c.how === "name")).toBe(false);
+    expect(asked).not.toContain(OTHER);
+    expect(asked).not.toContain(ITEM);
   });
 });
 

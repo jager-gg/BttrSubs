@@ -3,7 +3,7 @@
  * left-to-right runs so that a renderer ordering the whole line keeps them as typed.
  */
 import { describe, expect, it } from "vitest";
-import { eventKeptInScreenOrder, eventReadRightToLeft, keptInScreenOrder, readRightToLeft, typedInScreenOrder } from "../src/rtl.js";
+import { eventKeptInScreenOrder, eventReadRightToLeft, keptInScreenOrder, readRightToLeft, typedInReadingOrder, typedInScreenOrder } from "../src/rtl.js";
 
 const LRM = "\u200e";
 const OPEN = "\u202a";
@@ -115,5 +115,22 @@ describe("a right-to-left line of dialogue", () => {
     expect(out?.text).toContain(`,,Hello.`);
     expect(out?.text).toContain(sign);
     expect(readRightToLeft(script(["Hello."]))).toBeUndefined();
+  });
+
+  it("is left as typed in a script typed for a left-to-right layout: the full stop first, the opening dash last", () => {
+    const script = (lines: string[]) =>
+      ["[Script Info]", "ScriptType: v4.00+", "", "[V4+ Styles]", "Format: Name, Fontname, Fontsize", "Style: Default,Arial,40", "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", ...lines.map((text, i) => `Dialogue: 0,0:00:0${i}.00,0:00:0${i}.90,Default,,0,0,0,,${text}`)].join("\n");
+    // The same two lines as SAID and ANSWER, typed the other way.
+    const TURNED = ".رائع جدا";
+    const TURNED_ANSWER = "لا، مهلا -";
+    expect(typedInReadingOrder([SAID, ANSWER])).toBe(true);
+    expect(typedInReadingOrder([TURNED, TURNED_ANSWER])).toBe(false);
+    expect(readRightToLeft(script([TURNED, `${TURNED}\\N${TURNED_ANSWER}`, "Hello."]))).toBeUndefined();
+    // Decided by the script as a whole: the stray line of the other kind goes the way of the rest.
+    expect(typedInReadingOrder([TURNED, TURNED_ANSWER, TURNED, SAID])).toBe(false);
+    expect(readRightToLeft(script([SAID, ANSWER, SAID, TURNED]))?.lines).toBe(4);
+    // A line that tells nothing (no edge punctuation, or both kinds on it), tags and left-to-right lines don't count.
+    expect(typedInReadingOrder(["رائع جدا", ".رائع جدا.", "- Hello.", `{\\i1}${SAID}{\\i0}`])).toBe(true);
+    expect(typedInReadingOrder(["رائع جدا", "- Hello."])).toBe(false);
   });
 });

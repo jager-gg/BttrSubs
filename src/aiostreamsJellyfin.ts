@@ -14,7 +14,19 @@
  * The server keeps a title's versions under the item id it was asked with, so the id has to be the
  * one the player's app used. An app files a title under one of two media types, so both are asked,
  * the likelier first.
+ *
+ * An episode whose show a catalog lists by one id while the episode itself carries another (an IMDb
+ * show whose episodes have Kitsu ids) can't be packed: the server gives it a hashed id, a mark and
+ * the SHA-256 of the episode's media type, show id, season, episode and own id. That id is rebuilt
+ * here from the episode's two ids (jellyfinHashedEpisodeIds). The server knows a hashed id only once
+ * it has given it out, so one it never made is answered as not found, with no search.
+ *
+ * An episode whose id can't be rebuilt (the catalog numbers its seasons another way, or lists the
+ * show under an id not known here) is found once it plays: the account's session list names the item
+ * each app is playing and the show it belongs to, and a show's id packs (jellyfinSeriesIds).
  */
+import { createHash } from "node:crypto";
+
 export interface JellyfinVersion {
   url: string;
   filename: string;
@@ -22,7 +34,11 @@ export interface JellyfinVersion {
 }
 
 const MARK_PACKED = 0xa1;
+const MARK_HASHED = 0xb2;
+/** The server's names for the media types an episode can be filed as: its own, then anime. */
+const EPISODE_TYPE_NAMES = ["series", "anime"];
 const KIND_MOVIE = 1;
+const KIND_SERIES = 2;
 const KIND_EPISODE = 4;
 const ID_TYPE_IMDB = 1;
 const ID_TYPE_KITSU = 4;
@@ -63,6 +79,68 @@ export function jellyfinItemIds(videoId: string, type: string): string[] {
   return [];
 }
 
+/** The id types the server packs, by the prefix a show id is written with ("mal:1000"). */
+const SHOW_ID_TYPES: Record<string, number> = { tmdb: 2, tvdb: 3, kitsu: ID_TYPE_KITSU, mal: 5, anilist: 6, anidb: 7, simkl: 8 };
+/** The kinds of id that name one entry of an anime, whose episodes the server files as season 1 under their own numbers. */
+const ENTRY_ID_KINDS = new Set(["mal", "anilist", "anidb"]);
+
+/**
+ * The packed ids the server may know an episode's show by: from the episode's own id, and from each
+ * of `shows`, the other ids the title is known by ("mal:1000", "tvdb:2000"). None for a film.
+ */
+export function jellyfinSeriesIds(videoId: string, type: string, shows: string[] = []): string[] {
+  if (type !== "series") return [];
+  const pack = (idType: number, id: number, mediaTypes: number[]) =>
+    mediaTypes.map((mediaType) => {
+      const buf = Buffer.alloc(16);
+      buf[0] = MARK_PACKED;
+      buf[1] = (KIND_SERIES << 4) | idType;
+      buf[2] = mediaType;
+      buf.writeUIntBE(id, 3, 6);
+      buf.writeUInt16BE(NONE16, 9);
+      buf.writeUInt16BE(NONE16, 11);
+      return buf.toString("hex");
+    });
+  const imdb = /^tt(\d{1,14})(?::\d{1,4}:\d{1,4})?$/.exec(videoId);
+  const out = imdb ? pack(ID_TYPE_IMDB, Number(imdb[1]), MEDIA_TYPES.series) : [];
+  for (const show of imdb ? shows : [videoId.split(":").slice(0, 2).join(":"), ...shows]) {
+    const named = /^([a-z]+):(\d{1,14})$/.exec(show);
+    if (named && SHOW_ID_TYPES[named[1]]) out.push(...pack(SHOW_ID_TYPES[named[1]], Number(named[2]), KITSU_MEDIA_TYPES.series));
+    const listed = /^tt(\d{1,14})$/.exec(show);
+    if (listed) out.push(...pack(ID_TYPE_IMDB, Number(listed[1]), MEDIA_TYPES.series));
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * The hashed item ids of an episode a catalog lists under one id of its show while the episode
+ * carries its own Kitsu id ("kitsu:1000:37"): under the IMDb show, at each place of it `shows` gives
+ * ("tt1:3:12", where the anime lists put it) and at its IMDb place ("tt1:2:12", the request's id or
+ * its other one), and under each of `shows` that names one entry of the anime ("mal:1000"), where the
+ * server files it as season 1 under the episode's own number. The episode's own media type comes
+ * first for every show, then anime. None without a Kitsu id, or for a film.
+ */
+export function jellyfinHashedEpisodeIds(videoId: string, otherId: string | undefined, type: string, shows: string[] = []): string[] {
+  if (type !== "series") return [];
+  const ids = [videoId, ...(otherId ? [otherId] : [])];
+  const place = ids.map((id) => /^(tt\d+):(\d{1,4}):(\d{1,4})$/.exec(id)).find(Boolean);
+  const own = ids.map((id) => /^kitsu:\d{1,9}:(\d{1,4})$/.exec(id)).find(Boolean);
+  if (!own) return [];
+  const filed = [
+    ...shows.map((show) => /^(tt\d+):(\d{1,4}):(\d{1,4})$/.exec(show)).flatMap((at) => (at ? [`${at[1]}|${Number(at[2])}|${Number(at[3])}`] : [])),
+    ...(place ? [`${place[1]}|${Number(place[2])}|${Number(place[3])}`] : []),
+    ...shows.filter((show) => ENTRY_ID_KINDS.has(show.split(":")[0])).map((show) => `${show}|1|${Number(own[1])}`),
+  ];
+  return EPISODE_TYPE_NAMES.flatMap((mediaType) =>
+    [...new Set(filed)].map((at) => {
+      const buf = Buffer.alloc(16);
+      buf[0] = MARK_HASHED;
+      createHash("sha256").update(`episode|${mediaType}|${at}|${own[0]}`).digest().copy(buf, 1, 0, 15);
+      return buf.toString("hex");
+    }),
+  );
+}
+
 /** What a request to the server carries: the sign-in's token, and this addon named as the client. */
 export function jellyfinHeaders(token: string, viewer?: string): Record<string, string> {
   return {
@@ -70,6 +148,73 @@ export function jellyfinHeaders(token: string, viewer?: string): Record<string, 
     "Content-Type": "application/json",
     ...(viewer ? { "X-AIOStreams-User-IP": viewer } : {}),
   };
+}
+
+/** An app of the account playing something on the server: its name, device and version as it gave them, and the item it plays. */
+export interface JellyfinPlaying {
+  app: string;
+  device?: string;
+  version?: string;
+  /** The playing item's id, as jellyfinItemIds writes one. */
+  itemId: string;
+  /** For an episode, its show's id, as jellyfinSeriesIds writes one. */
+  seriesId?: string;
+}
+
+/**
+ * What the account's apps are playing now, as the server's session list has it for this sign-in, or
+ * undefined when it doesn't answer. This addon's own entry (it is a signed-in client too) plays nothing.
+ */
+export async function jellyfinPlaying(aiostreamsUrl: string, token: string, timeoutMs: number): Promise<JellyfinPlaying[] | undefined> {
+  const response = await fetch(`${jellyfinBase(aiostreamsUrl)}/Sessions`, { headers: jellyfinHeaders(token), signal: AbortSignal.timeout(timeoutMs) });
+  if (!response.ok) return undefined;
+  const body = (await response.json()) as unknown;
+  const out: JellyfinPlaying[] = [];
+  for (const session of Array.isArray(body) ? (body as Array<{ Client?: unknown; DeviceName?: unknown; ApplicationVersion?: unknown; NowPlayingItem?: { Id?: unknown; SeriesId?: unknown } }>) : []) {
+    const id = session?.NowPlayingItem?.Id;
+    if (typeof id !== "string" || typeof session.Client !== "string" || !session.Client) continue;
+    out.push({
+      app: session.Client.slice(0, 60),
+      ...(typeof session.DeviceName === "string" && session.DeviceName ? { device: session.DeviceName.slice(0, 60) } : {}),
+      ...(typeof session.ApplicationVersion === "string" && session.ApplicationVersion ? { version: session.ApplicationVersion.slice(0, 40) } : {}),
+      itemId: id.replace(/-/g, "").toLowerCase(),
+      ...(typeof session.NowPlayingItem?.SeriesId === "string" && session.NowPlayingItem.SeriesId ? { seriesId: session.NowPlayingItem.SeriesId.replace(/-/g, "").toLowerCase() } : {}),
+    });
+  }
+  return out;
+}
+
+/** How long a read of what the account's apps are playing is reused: a play's downloads come within seconds of each other. */
+const PLAYING_KEPT_MS = 30_000;
+const PLAYING_TIMEOUT_MS = 3000;
+/** Accounts with a read remembered at most. */
+const MAX_PLAYING = 1000;
+const playingReads = new Map<string, { at: number; apps: Promise<JellyfinPlaying[] | undefined> }>();
+
+/**
+ * The app of the account that is playing one of these videos on the server, when one is: for the
+ * dashboard's activity. `token`: the account's sign-in, asked for only when a read is due.
+ * `otherShows`: the other ids the title's show is known by (animelists.ts, showIdsOfKitsu).
+ */
+export async function appPlaying(aiostreamsUrl: string, videoIds: string[], type: string, token: () => Promise<string | undefined>, otherShows: string[] = []): Promise<JellyfinPlaying | undefined> {
+  const ids = [...jellyfinHashedEpisodeIds(videoIds[0] ?? "", videoIds[1], type, otherShows), ...videoIds.flatMap((videoId) => jellyfinItemIds(videoId, type))];
+  if (!ids.length) return undefined;
+  let read = playingReads.get(aiostreamsUrl);
+  if (!read || Date.now() - read.at >= PLAYING_KEPT_MS) {
+    read = { at: Date.now(), apps: token().then((signedIn) => (signedIn ? jellyfinPlaying(aiostreamsUrl, signedIn, PLAYING_TIMEOUT_MS) : undefined)).catch(() => undefined) };
+    playingReads.delete(aiostreamsUrl);
+    playingReads.set(aiostreamsUrl, read);
+    while (playingReads.size > MAX_PLAYING) playingReads.delete(playingReads.keys().next().value!);
+  }
+  // The app playing this very item; failing that, one playing an episode of its show (an episode filed under an id not rebuilt here).
+  const shows = videoIds.flatMap((videoId) => jellyfinSeriesIds(videoId, type, otherShows));
+  const apps = await read.apps;
+  return apps?.find((app) => ids.includes(app.itemId)) ?? apps?.find((app) => app.seriesId !== undefined && shows.includes(app.seriesId));
+}
+
+/** For tests: forget every read of what is playing. */
+export function forgetPlaying(): void {
+  playingReads.clear();
 }
 
 /** Where the account's Jellyfin server is, from its install URL. */

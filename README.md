@@ -22,14 +22,14 @@ BttrSubs is a self-hosted subtitle addon for [AIOStreams](https://github.com/Vir
 
 ## Features
 
-- **Synced to your file.** BttrSubs reads the timing of the subtitles inside the file you're playing and moves each downloaded subtitle to match. A file with no subtitles is timed by the speech in its audio.
-- **English Dub captions.** Subtitles written from the English dub, so the words match the voices. When none exist, official English closed captions are used, and when the ones found don't fit your file, closed captions from another upload take their place.
+- **Synced to your file.** BttrSubs reads the timing of the subtitles inside the file you're playing and moves each subtitle it downloads to match. A file with no subtitles of its own is timed by the speech in its audio.
+- **English Dub captions.** Written from the English dub, so the words match the voices. When none exist, BttrSubs uses official English closed captions, and when the captions found don't fit your file, it takes closed captions from another upload instead.
 - **Regular English.** A separate choice, for watching in the original language.
-- **Other languages.** The best subtitle for each language you pick. Official translations rank first, and machine translations are left out unless you allow them.
-- **Many sources.** SubSource, SubDL, Wyzie Subs, OpenSubtitles, TheSubtitleDB, Gestdown, Anime Tosho, TsukiHime, aninzb and Subtitle Cat, plus up to 3 other Stremio subtitle addons. Results from all of them are ranked together.
-- **Your own subtitles.** Put a subtitle no site has in a folder on the server and it is offered like the rest.
-- **A configuration per person.** Each person has their own configuration with their own keys, encrypted into their install URL.
-- **Dashboard.** What was played, errors, API limits per key, each configuration, and settings you can change without a restart. It works on a phone.
+- **Other languages.** For any other language you pick, you get its best subtitle. Official translations rank first, and machine translations are left out unless you allow them.
+- **Many sources.** Subtitles come from SubSource, SubDL, Wyzie Subs, OpenSubtitles, TheSubtitleDB, Gestdown, Anime Tosho, TsukiHime, aninzb and Subtitle Cat, plus up to 3 other Stremio subtitle addons, all ranked together.
+- **Your own subtitles.** A subtitle no site has can go in a folder on the server, and it is offered like the rest.
+- **A configuration per person.** Each person has their own configuration, with their own keys, encrypted into their install URL.
+- **Dashboard.** It shows what was played, errors, API limits per key and each configuration, and lets you change settings without a restart. It works on a phone.
 
 How matching, ranking and syncing work is in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -42,7 +42,7 @@ How matching, ranking and syncing work is in [docs/how-it-works.md](docs/how-it-
 
 BttrSubs uses about 30 MB of memory when idle. Most .mkv files are timed from their index, which is about 1 MB and takes about a second. Other files take about 10 seconds of CPU and a read of roughly 14% of the file.
 
-**No telemetry.** BttrSubs reports nothing about your server, its configurations or what was played. ONNX Runtime, the library that runs the speech model and the one that reads picture subtitles, sends usage data to Microsoft by default. BttrSubs turns that off (`ORT_DISABLE_TELEMETRY=1`) in its image and in its code, so it is off however you run it.
+BttrSubs has no telemetry: it reports nothing about your server, its configurations or what was played. ONNX Runtime, the library that runs the speech model and the one that reads picture subtitles, sends usage data to Microsoft by default. BttrSubs turns that off (`ORT_DISABLE_TELEMETRY=1`) in its image and in its code, so it is off however you run it.
 
 ## Installation
 
@@ -89,7 +89,7 @@ Enter three things:
 | UUID | In AIOStreams: **Save & Install → Your UUID** |
 | Password | The password of that AIOStreams configuration |
 
-BttrSubs signs in when you leave a field, never while you type. It then shows what each kind of app needs:
+BttrSubs signs in when you leave a field, then shows what each kind of app needs:
 
 | Where you watch | What it needs |
 |---|---|
@@ -97,13 +97,13 @@ BttrSubs signs in when you leave a field, never while you type. It then shows wh
 | Stremio, or apps that use Stremio addons | A linked account. In AIOStreams: **Save & Install → Linked accounts → Link an account → Stremio**, then **Push** |
 | Jellyfin apps connected to AIOMetadata | The URL from AIOMetadata: **Jellyfin → Make titles play → Stream addon for everyone** |
 
-The password is stored encrypted inside your BttrSubs install URL and sent only to your AIOStreams. Nothing in AIOStreams is changed unless you press **Add to AIOStreams** on the last step, and only the page that just saved the configuration can do that: someone who only has your install URL can't.
+BttrSubs keeps the password encrypted inside your install URL and sends it only to your AIOStreams. It changes nothing in AIOStreams unless you press **Add to AIOStreams** on the last step, and only the page that just saved the configuration can do that, so someone who has only your install URL can't.
 
-If you run your own AIOStreams, set **Pipeline cache TTL** to `60` in its admin settings. Why each of these is needed is explained in [docs/aiostreams.md](docs/aiostreams.md).
+If you run your own AIOStreams, set **Pipeline cache TTL** and **Stream cache TTL** to `60` in its admin settings: the first gets BttrSubs the list your player chose from, the second keeps its lookup from searching your addons and indexers a second time. [docs/aiostreams.md](docs/aiostreams.md) explains why each of these is needed.
 
 ### 2. Choose your sources
 
-OpenSubtitles, TheSubtitleDB, Gestdown, Anime Tosho, TsukiHime and aninzb need no key and start switched on. The last three are asked for anime only. Add a SubSource, SubDL or Wyzie Subs key to search those too, and paste the manifest URL of any other subtitle addon you use.
+OpenSubtitles, TheSubtitleDB, Gestdown, Anime Tosho, TsukiHime and aninzb need no key and start switched on. BttrSubs asks the last three for anime only. Add a SubSource, SubDL or Wyzie Subs key to search those too, and paste the manifest URL of any other subtitle addon you use.
 
 Subtitle Cat starts switched off. It finds uploads the other sites lack, such as fan translations, but only by name, so one of its subtitles is listed only after it has synced to your file.
 
@@ -136,11 +136,11 @@ You also choose whether hearing-impaired subtitles are included, left out or the
 
 Below the switches you can add **styles**: a look, a height on screen, or both, for all subtitles, anime, series, films or one show.
 
-Each of these is described in full in [docs/configuration.md](docs/configuration.md#switches-in-detail).
+[docs/configuration.md](docs/configuration.md#switches-in-detail) describes each switch in full.
 
 ### 6. Name it and create
 
-Create the configuration, then press **Add to AIOStreams**: BttrSubs adds itself to your AIOStreams as a subtitle addon. To do it by hand instead, in AIOStreams: **Addons → Add addon → Custom**, paste the install URL as the Manifest URL, tick **Subtitles** under Resources, and set **Timeout** to the number the configure page names (11,000 ms unless `LIST_BUDGET_MS` is changed): AIOStreams drops a list that takes longer than its timeout.
+Create the configuration, then press **Add to AIOStreams**: BttrSubs adds itself to your AIOStreams as a subtitle addon. To do it by hand instead, open **Addons → Add addon → Custom** in AIOStreams, paste the install URL as the Manifest URL, tick **Subtitles** under Resources, and set **Timeout** to the number the configure page names (11,000 ms unless `LIST_BUDGET_MS` is changed). AIOStreams drops a list that takes longer than its timeout.
 
 To change settings later, click **Reconfigure** on BttrSubs in AIOStreams. Saved keys are kept unless you replace them, and the install URL stays the same.
 
@@ -191,7 +191,7 @@ Set these in `.env`. Most can also be changed on the dashboard without a restart
 | `LOG_MAX_MB` | `50` | The most the log files take together | Yes |
 | `PORT` | `7000` | The port inside the container | No |
 
-The longer notes on these, including the limits BttrSubs keeps with AniDB and the timeout AIOStreams needs for `LIST_BUDGET_MS`, are in [docs/configuration.md](docs/configuration.md).
+[docs/configuration.md](docs/configuration.md) has longer notes on these, including the limits BttrSubs keeps with AniDB and the timeout AIOStreams needs for `LIST_BUDGET_MS`.
 
 ## Exposing it
 
@@ -217,7 +217,7 @@ To keep BttrSubs off the internet, run it on the same Docker network as AIOStrea
 
 ## Subtitles kept on your server
 
-For a subtitle no site has, put the file in the folder the server reads (`CAPTIONS_DIR`). In Docker, mount it read-only: the commented `./captions:/app/captions:ro` line in `docker-compose.example.yml` does that. Every configuration is offered these subtitles, and they are synced to the playing file like any other.
+For a subtitle no site has, put the file in the folder the server reads (`CAPTIONS_DIR`). In Docker, mount it read-only: the commented `./captions:/app/captions:ro` line in `docker-compose.example.yml` does that. BttrSubs offers them to every configuration and syncs them to the playing file like any other.
 
 Use one folder per title, named by its IMDb id, and one file per episode or film:
 
@@ -227,7 +227,7 @@ captions/tt0000001/S03E02.es.ass       a Spanish subtitle for the same episode
 captions/tt0000002/film.en.srt         a film's English subtitle
 ```
 
-The language is a two or three letter code, and English when left out. `.dub` marks captions that follow the dub's words, which English Dub lists. A file you replace is picked up on the next list. Back this folder up yourself: nothing else holds these files.
+The language is a two or three letter code, and English when left out. `.dub` marks captions that follow the dub's words, which English Dub lists. When you replace a file, the next list picks up the new one. Back this folder up yourself: nothing else holds these files.
 
 ## Dashboard
 
@@ -236,26 +236,26 @@ The language is a two or three letter code, and English when left out. `.dub` ma
 `/dashboard` needs `ADMIN_PASSWORD`. It has seven sections (keys `1` to `7`):
 
 - **Overview:** a verdict on the last 24 hours, each configuration's requests, the week's figures, CPU and data per day, and each source's week.
-- **Keys:** each SubSource, SubDL and Wyzie Subs key against its free plan. Keys show as short hashes, never in full.
+- **Keys:** each SubSource, SubDL and Wyzie Subs key against its free plan. Keys show as short hashes.
 - **Activity:** every list and subtitle asked for in the last 7 days, with a find box (`/`). Open a row to see how a subtitle was timed and how well it fits the file.
 - **Configurations:** each one's languages, sources, AIOStreams, switches and week.
 - **Errors:** what failed in plain words, what to do about it, and whether the request still answered with the other sources. Cleared errors stay listed apart for the rest of their week.
-- **Setup:** what in the server's setup, or a configuration's, works against what it is set to do, each with the one change that settles it: the addon's timeout in AIOStreams too short for the list's time, files that often open too late for their first list, switches that cancel each other, no OpenSubtitles key where machine translations are left out, no AniDB client where anime is played, a key often refused. A badge counts what there is to look at, and a finding can be set aside.
+- **Setup:** anything in the server's setup, or in a configuration, that works against what it is set to do, with the one change that fixes it. It finds an addon timeout in AIOStreams too short for the list's time, files that often open too late for their first list, switches that cancel each other, a missing OpenSubtitles key where machine translations are left out, a missing AniDB client where anime is played, and keys that are often refused. A badge counts the findings, and you can set one aside.
 - **Settings:** the settings marked Yes in the table above, the logs, and clearing the errors or the activity (with Undo).
 
-From **Configurations**, a configuration can be:
+From **Configurations**, you can:
 
-- **Opened in configure** to change its settings. Its install URL stays the same.
-- **Copied:** **Copy install URL** puts its install URL on the clipboard. The URL is fetched when you press the button, so it is never written into the page.
-- **Renamed.** Its install URL stays the same.
-- **Paused.** Its subtitle lists are empty and its downloads refused until it's resumed.
-- **Deleted,** after a confirm step that names it. Its install URL stops working for good. Its usage history stays.
+- Open a configuration in configure to change its settings. Its install URL stays the same.
+- Copy its install URL to the clipboard with **Copy install URL**. The page fetches the URL when you press the button, so the URL is never written into the page.
+- Rename it. Its install URL stays the same.
+- Pause it. Its subtitle lists are empty and its downloads refused until you resume it.
+- Delete it, after a confirm step that names it. Its install URL stops working for good, and its usage history stays.
 
 The dashboard never shows an install URL's token or keys. A configuration appears there once it has been used.
 
-Settings changed on the dashboard are saved in the cache volume (`settings.json`). Each one shows whether its value comes from the dashboard, `.env` or the default, and can be reset. A password set there is stored as a hash. Changing it signs out everyone who used the old one, except you. Removing an AIOStreams instance stops the configurations that use it until it's added back.
+The dashboard saves the settings changed on it in the cache volume (`settings.json`). Each one shows whether its value comes from the dashboard, `.env` or the default, and can be reset. A password set there is stored as a hash. Changing it signs out everyone who used the old one, except you. Removing an AIOStreams instance stops the configurations that use it until it's added back.
 
-**What's new and updates.** The sidebar shows what's new in the running version. When a newer release is out, it shows an **Update available** card with the release notes. To know about a release, BttrSubs asks GitHub's public API once a day. That request sends nothing about your server, its configurations or what was played. Turn it off in Settings or with `UPDATE_CHECK=off`. BttrSubs never updates itself.
+**What's new and updates.** The sidebar shows what's new in the running version. When a newer release is out, it shows an **Update available** card with the release notes. BttrSubs learns of a release by asking GitHub's public API once a day, and that request sends nothing about your server, its configurations or what was played. Turn it off in Settings or with `UPDATE_CHECK=off`. BttrSubs never updates itself.
 
 **On a phone's home screen.** Add the dashboard or the setup page to the home screen and it opens as an app.
 
@@ -285,7 +285,8 @@ docker exec bttr-subs node dist/debugMark.js status
 
 ## Troubleshooting
 
-- **The logs.** `docker compose logs` shows the container's log since it last started, and an update replaces the container. BttrSubs also keeps its log in the cache volume (`logs`, one file per UTC day), so it survives updates. **Settings → Data → Download logs** gives it as one file. Addresses in it keep only their host and long tokens are cut, but it names what was played, so read it before you share it.
+`docker compose logs` shows the container's log since it last started, and an update replaces the container. BttrSubs also keeps its log in the cache volume (`logs`, one file per UTC day), so it survives updates, and **Settings → Data → Download logs** gives it as one file. Addresses in it keep only their host and long tokens are cut, but it names what was played, so read it before you share it.
+
 - **A subtitle opens with "the file playing isn't in your AIOStreams list any more".** BttrSubs couldn't find the file you played, usually because a release failed and AIOStreams switched to another one. Pick the stream again, or another one. If you watch in Stremio, link your account in AIOStreams (step 1 above): BttrSubs can then ask for the same list Stremio was given.
 - **A track shows only the line "this subtitle's source didn't answer".** The subtitle site gave no answer in time. Pick the track again in a minute.
 - **A track shows only the line "no subtitle found for this track fits this file", once a minute.** None of the subtitles found for that language could be matched to your file, for example because they were timed to a different cut of it.

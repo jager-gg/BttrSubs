@@ -609,17 +609,17 @@
         </div>
       </section>
       <section class="features" aria-label="What it does">
-        <div><h2>English Dub captions</h2><p>Written from the dub, so the words match the voices. Official English CC when a show has none.</p></div>
-        <div><h2>Synced to your video</h2><p>Retimed to the exact file you play, even one with no subtitles of its own. No delay to adjust yourself.</p></div>
+        <div><h2>English Dub captions</h2><p>Written from the dub, so the words match the voices. When a show has none, official English CC stand in.</p></div>
+        <div><h2>Synced to your video</h2><p>Retimed to your exact file, even one with no subtitles of its own, so you never adjust the delay.</p></div>
         <div><h2>Your languages too</h2><p>The best subtitle in each language you pick, right next to the English one.</p></div>
       </section>
       <details class="perks-more" open><summary>Six more things it does</summary>
       <ul class="perks">
         <li><b>Real translations first</b>Official first, then people's. No machine or AI unless you allow it.</li>
         <li><b>Made for your copy</b>Subtitles from your file's group or streaming service win.</li>
-        <li><b>Many sources, one pick</b>Eight sources and your own addons, ranked together.</li>
+        <li><b>Many sources, one pick</b>Ten sources and your own addons, ranked together.</li>
         <li><b>Knows anime numbering</b>Episode 113 or season 2 episode 13, season packs too.</li>
-        <li><b>Honest labels</b>Says when one can't sync to your file, or leaves it out.</li>
+        <li><b>Says what synced</b>A subtitle that can't sync to your file is marked so, or left out.</li>
         <li><b>Works where you watch</b>Through AIOStreams, in Stremio, Jellyfin and other players.</li>
       </ul>
       </details>`;
@@ -1126,7 +1126,7 @@
       const list = S.instances.map((u) => `<li><a class="mono out-link" href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, ""))}${icon("ext")}<span class="sr-only"> (opens in a new tab)</span></a></li>`).join("");
       d.innerHTML = `<div class="dialog-head"><h2 id="inst-title">Which AIOStreams instances work?</h2><button type="button" class="icon-btn" data-close aria-label="Close">${icon("close")}</button></div>` +
         (list ? `<p>If someone set one up for you, use theirs${S.own ? " (the first one here)" : ""}. Otherwise any of these works: open it, save a configuration there, then use its address, UUID and password here.</p><ul class="inst">${list}</ul>` : `<p>This server takes only the AIOStreams its owner set up. Ask them for its address.</p>`) +
-        `<p><b>Run your own?</b> Set <b>Pipeline cache TTL</b> to 60 in its admin settings. When a play's file isn't in the list BttrSubs gets, a linked Stremio or an AIOMetadata URL then gets the very list that player chose from, from memory, instead of asking every addon again. The AIOStreams app and Jellyfin apps on AIOStreams don't need it.</p>`;
+        `<p>If you run your own, set <b>Pipeline cache TTL</b> to 60 in its admin settings. When a play's file isn't in the list BttrSubs gets, a linked Stremio or an AIOMetadata URL then gets the same list that player chose from, from memory, instead of asking every addon again. The AIOStreams app and Jellyfin apps on AIOStreams don't need it. Set <b>Stream cache TTL</b> to 60 as well: BttrSubs' lookup after the player's is then built from the answers AIOStreams kept, and your addons and indexers aren't searched a second time.</p>`;
       document.body.appendChild(d);
       $("[data-close]", d).addEventListener("click", () => d.close());
       d.addEventListener("click", (e) => { if (e.target === d) d.close(); });

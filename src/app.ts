@@ -44,8 +44,10 @@ import { tierName, type QualityTier } from "./quality.js";
 import { ADDON_ID, type RankedSubtitle, type SeasonMap, type StremioSubtitleRequest, type SubSourceSubtitle } from "./types.js";
 import { isWatched, watching } from "./turns.js";
 import { noteViewer, viewerAddress } from "./viewers.js";
-import { readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
-import { type ActivityDetail, listedRelease, clearActivity, clearErrors, clearLinkActivity, clearLinkErrors, undoClearActivity, undoClearErrors, undoClearLinkActivity, undoClearLinkErrors, count, downloadsToday, noteActivity, noteError, noteLinkKeys, noteLinkLabel, requestContext, scrub, setLinkLabel, statsView } from "./stats.js";
+import { appPlaying } from "./aiostreamsJellyfin.js";
+import { jellyfinToken } from "./aiostreamsAccount.js";
+import { animeEpisodeId, animeShowIds, fileFoundIn, readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
+import { type ActivityDetail, amendActivity, listedRelease, clearActivity, clearErrors, clearLinkActivity, clearLinkErrors, undoClearActivity, undoClearErrors, undoClearLinkActivity, undoClearLinkErrors, count, downloadsToday, noteActivity, noteError, noteLinkKeys, noteLinkLabel, requestContext, scrub, setLinkLabel, statsView } from "./stats.js";
 import { serveUi, SOURCE_ICONS, webManifest } from "./ui.js";
 import { diagnosticsText } from "./diagnostics.js";
 import { sendLogs } from "./logs.js";
@@ -2073,6 +2075,16 @@ function addonRoutes(): express.Router {
       const type = typeof req.query.type === "string" ? req.query.type : "";
       const file = fileName ?? "";
       const lang = typeof req.query.lang === "string" ? req.query.lang : undefined;
+      // Which of the account's apps is playing it, for the activity's record: asked beside the work
+      // below and added to the row when it answers, so the download never waits on it.
+      if (profile.aiostreamsUrl && vid && type) {
+        const aio = profile.aiostreamsUrl;
+        res.locals.activityMore = (async (): Promise<ActivityDetail> => {
+          const alias = type === "series" ? await animeEpisodeId(vid).catch(() => undefined) : undefined;
+          const app = await appPlaying(aio, alias ? [vid, alias] : [vid], type, () => jellyfinToken(aio, 3000), await animeShowIds([vid, alias], type));
+          return app ? { app: app.app, ...(app.device ? { device: app.device } : {}), ...(app.version ? { appVersion: app.version } : {}) } : {};
+        })().catch((): ActivityDetail => ({}));
+      }
       // Final timing is cached for good; a stand-in (first-pass timing, or the file as it came) is
       // sent with no-store, so the next request gets the finished sync.
       let final = !sourceSilent;
@@ -2295,6 +2307,7 @@ function addonRoutes(): express.Router {
           ...(fallback ? { fallback } : {}),
           ...(usedSync ? { timing: describeTiming(usedSync), ...fitOf(usedSync), ...howTimed(usedSync) } : {}),
           ...playedFile(file, vid),
+          ...(file && fileFoundIn(file) ? { foundIn: fileFoundIn(file) } : {}),
           ...(lang ? { lang } : {}),
           ...(release ? { release } : {}),
           ...(signsFrom && merged ? { signs: signsFrom, signsDropped: merged.dropped } : {}),
@@ -2647,6 +2660,8 @@ export function createApp(): express.Express {
           ms: Date.now() - started,
           result: res.statusCode >= 400 && !note.result.startsWith("error") ? `error ${res.statusCode}` : note.result
         });
+      const more = res.locals.activityMore as Promise<ActivityDetail> | undefined;
+      if (note && more) void more.then((found) => amendActivity(id, found));
     });
     requestContext.run({ link, req: id }, next);
   }, routes);
