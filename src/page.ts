@@ -105,6 +105,7 @@ export function setupState(current: Settings | undefined, instanceGone = false) 
           skipEmbedded: current.keepEmbedded !== true,
           textEmbeddedOnly: current.textEmbeddedOnly === true,
           readPictures: current.readPictures === true,
+          verifyTrack: current.verifyTrack === true,
           hideUnsynced: current.hideUnsynced === true,
           keepAss: current.keepAss === true,
           dropSounds: current.dropSounds === true,

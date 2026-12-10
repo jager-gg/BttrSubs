@@ -102,7 +102,7 @@ function audioIndex(url: string, audio: number): Promise<AudioIndex | undefined>
  * its read already answering; undefined when the file's layout isn't one read here. A refusal or a
  * pause of the file's host is thrown, as any read of the file throws it.
  */
-export async function openAudioWindow(url: string, audio: number, from: number, length: number): Promise<AudioWindow | undefined> {
+export async function openAudioWindow(url: string, audio: number, from: number, length: number, parts = 1): Promise<AudioWindow | undefined> {
   let index: AudioIndex | undefined;
   try {
     index = await audioIndex(url, audio);
@@ -111,7 +111,8 @@ export async function openAudioWindow(url: string, audio: number, from: number, 
     return undefined;
   }
   if (!index) return undefined;
-  return index.kind === "mp4" ? mp4Window(url, index, from, length) : mkvWindow(url, index, audio, from, length);
+  // `parts`: a Matroska stretch is read over that many connections at once (streamRangeInParts).
+  return index.kind === "mp4" ? mp4Window(url, index, from, length) : mkvWindow(url, index, audio, from, length, parts);
 }
 
 // ---------- reading a range as it arrives ----------
@@ -211,6 +212,97 @@ async function streamRange(url: string, from: number, to: number | undefined): P
     },
     received: () => got
   };
+}
+
+/**
+ * The bytes [from, to) of the file as streamRange gives them, read over `parts` connections at once:
+ * the span is cut into that many runs, each asked for in its own request, and they go on in the
+ * file's order (the first as it arrives, the others held until their turn). A file's host serves each
+ * connection at its own pace, so a stretch read this way arrives sooner. A run its host turns down or
+ * cuts short is read again, with what follows it, over one connection: the bytes are the same either way.
+ * Calibration (one file on a debrid host, 45 MB each way): 17.6 MB/s over 3 connections, 32.7 MB/s over 9.
+ */
+export async function streamRangeInParts(url: string, from: number, to: number, parts: number): Promise<RangeRead> {
+  const size = Math.ceil((to - from) / Math.max(1, parts));
+  if (parts <= 1 || size <= 0 || from + size >= to) return streamRange(url, from, to);
+  interface Run {
+    from: number;
+    to: number;
+    chunks: Array<Uint8Array | undefined>;
+    got: number;
+    done: boolean;
+    failed: boolean;
+    wake?: () => void;
+    controller: AbortController;
+  }
+  const first = await streamRange(url, from, from + size);
+  const later: Run[] = [];
+  for (let at = from + size; at < to; at += size) later.push({ from: at, to: Math.min(to, at + size), chunks: [], got: 0, done: false, failed: false, controller: new AbortController() });
+  const timers = later.map((run) => setTimeout(() => run.controller.abort(), WINDOW_TIMEOUT_MS));
+  const pump = async (run: Run) => {
+    try {
+      const response = await fetchFile(url, { headers: { Range: `bytes=${run.from}-${run.to - 1}` }, signal: run.controller.signal });
+      const reader = response.status === 206 ? response.body?.getReader() : undefined;
+      if (!reader) {
+        await response.body?.cancel().catch(() => {});
+        run.failed = true;
+        return;
+      }
+      while (run.got < run.to - run.from) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const data = value.subarray(0, Math.min(value.length, run.to - run.from - run.got));
+        run.chunks.push(data);
+        run.got += data.length;
+        run.wake?.();
+      }
+      await reader.cancel().catch(() => {});
+    } catch {
+      run.failed = true;
+    } finally {
+      run.done = true;
+      run.wake?.();
+    }
+  };
+  for (const run of later) void pump(run);
+  let rest: RangeRead | undefined;
+  const stop = () => {
+    first.stop();
+    for (const timer of timers) clearTimeout(timer);
+    for (const run of later) run.controller.abort();
+    rest?.stop();
+  };
+  async function* pieces(): AsyncGenerator<Piece> {
+    try {
+      yield* first.pieces;
+      // A first run cut short leaves a hole: read from there on over one connection.
+      let next = from + first.received();
+      for (const run of later) {
+        if (next !== run.from) break;
+        for (let i = 0; ; ) {
+          while (i < run.chunks.length) {
+            const data = run.chunks[i] as Uint8Array;
+            run.chunks[i++] = undefined;
+            yield { at: next, data };
+            next += data.length;
+          }
+          if (run.done) break;
+          await new Promise<void>((resolve) => (run.wake = resolve));
+          run.wake = undefined;
+        }
+        if (next !== run.to) break;
+      }
+      if (next < to) {
+        for (const run of later) run.controller.abort();
+        rest = await streamRange(url, next, to);
+        yield* rest.pieces;
+      }
+    } finally {
+      for (const timer of timers) clearTimeout(timer);
+      for (const run of later) run.controller.abort();
+    }
+  }
+  return { pieces: pieces(), stop, received: () => first.received() + later.reduce((sum, run) => sum + run.got, 0) + (rest?.received() ?? 0) };
 }
 
 /**
@@ -646,7 +738,7 @@ async function mkvAudio(url: string, audio: number): Promise<MkvAudio | undefine
   return { kind: "mkv", header, segmentStart: head.segmentStart, points };
 }
 
-async function mkvWindow(url: string, m: MkvAudio, audio: number, from: number, length: number): Promise<AudioWindow | undefined> {
+async function mkvWindow(url: string, m: MkvAudio, audio: number, from: number, length: number, parts = 1): Promise<AudioWindow | undefined> {
   // The last cluster starting before the lead-in, and the first one starting after the stretch.
   let start = m.points[0].at;
   let startAt = m.points[0].ms;
@@ -656,7 +748,7 @@ async function mkvWindow(url: string, m: MkvAudio, audio: number, from: number, 
     startAt = p.ms;
   }
   const after = m.points.find((p) => p.ms > from + length && p.at > start);
-  const read = await streamRange(url, start, after?.at);
+  const read = after && parts > 1 ? await streamRangeInParts(url, start, after.at, parts) : await streamRange(url, start, after?.at);
   async function* withHeader(): AsyncGenerator<Uint8Array> {
     yield m.header;
     for await (const piece of read.pieces) yield piece.data;
@@ -669,7 +761,7 @@ async function mkvWindow(url: string, m: MkvAudio, audio: number, from: number, 
     stop: read.stop,
     received: read.received,
     startMs: startAt,
-    ranges: 1
+    ranges: after && parts > 1 ? parts : 1
   };
 }
 

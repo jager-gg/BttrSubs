@@ -164,7 +164,7 @@ function configuration(data: DashboardData, link: string): string[] {
   return [
     heading(`Configuration ${c.id}`),
     `Languages: ${c.languages.join(", ") || "-"} · sources: ${c.sources.join(", ") || "-"} · AIOStreams ${c.aiostreams ?? "-"}`,
-    `Machine translations ${c.allowMachine ? "on" : "off"} · hearing impaired ${c.hearingImpaired} · skip embedded ${c.skipEmbedded ? (c.textEmbeddedOnly ? "on, text only" : "on") : "off"} · read pictures ${c.readPictures ? "on" : "off"} · hide unsynced ${c.hideUnsynced ? "on" : "off"} · keep ASS ${c.keepAss ? "on" : "off"} · drop sounds ${c.dropSounds ? "on" : "off"} · signs ${c.signs ? "on" : "off"} · file's style ${c.ownStyle ? "on" : "off"} · raised styles ${c.styles}`,
+    `Machine translations ${c.allowMachine ? "on" : "off"} · hearing impaired ${c.hearingImpaired} · skip embedded ${c.skipEmbedded ? (c.textEmbeddedOnly ? "on, text only" : "on") : "off"} · read pictures ${c.readPictures ? "on" : "off"} · verify track ${c.verifyTrack ? "on" : "off"} · hide unsynced ${c.hideUnsynced ? "on" : "off"} · keep ASS ${c.keepAss ? "on" : "off"} · drop sounds ${c.dropSounds ? "on" : "off"} · signs ${c.signs ? "on" : "off"} · file's style ${c.ownStyle ? "on" : "off"} · raised styles ${c.styles}`,
     `This week: ${c.lists} lists, ${c.served} served; last seen ${c.lastSeen ? stamp(c.lastSeen) : "never"}`
   ];
 }

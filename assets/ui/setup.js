@@ -37,6 +37,7 @@
     copy: '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     alert: '<path d="M10.3 4.2 2.8 17.5A2 2 0 0 0 4.5 20.5h15a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4.5M12 17.2h.01"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6h.01"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.3 1-1.3 2M12 16.6h.01"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     minus: '<path d="M5 12h14"/>',
@@ -74,11 +75,13 @@
     ["aninzb", "aninzb", "The same, from recent anime releases on usenet. Anime only."],
     ["subtitlecat", "Subtitle Cat", "Fan translations and other uploads the sites lack. Listed only once synced to your file; works beside at least one other source."]
   ];
-  // Filters' switches, the one on by default first; Style's switch has a step of its own.
+  // Filters' switches, the one on by default first; Style's switch has a step of its own. A fourth
+  // entry is the rest of a switch's help, opened from a question mark at the end of it.
   const FILTERS = [
     ["skipEmbedded", "Skip languages the file already has", "On: a language the video already has full subtitles in is left out. English Dub always stays, except on a title made in English: there it is regular English, left out like any other when the video has English."],
     ["textEmbeddedOnly", "Don't count picture subtitles", "For the switch above. On: a language the video has only as picture subtitles (PGS or VobSub, as on Blu-ray and DVD copies) is still listed; one it has as text is left out as before."],
     ["readPictures", "Read picture subtitles when nothing else fits", "On: where no subtitle syncs for a language and your file has it only as picture subtitles (PGS), they are read into text, once, and listed from the next time you open the file. Languages written in Latin letters. The file's languages must be listed: the first switch off, or Don't count picture subtitles on."],
+    ["verifyTrack", "Check the file's subtitles against its audio", "Some files carry subtitles that are off the audio themselves, and every other subtitle is timed by them. On: whenever they move a listed subtitle by a second or more, a little of the audio is heard to see which is right.", "About 90 seconds of the audio is heard, once per file. Where the file's own subtitles are off the voices, subtitles are timed by the voices instead. The first subtitle of such a file can take up to 5 seconds longer.<br><br><b>Off:</b> the audio is heard only where a subtitle named for your release is moved, or a file of the same release was found off before."],
     ["allowMachine", "Machine and AI translations", "On: they can be picked too. Off leaves them out completely."],
     ["hideUnsynced", "Only subtitles that sync", "On: a subtitle that can't be synced to your file is left out, instead of listed as not synced. One still being checked when the list goes out stays listed. When the file itself can't be read, nothing is listed."],
     ["keepAss", "Keep the subtitle's own styling", "Some subtitles carry their own fonts, colours and positions. On: they keep them, once the subtitle has been fetched, before your file's style or a style below. Off: they are sent as plain text, in your file's style or a style below when one applies."],
@@ -302,6 +305,7 @@
     keepEmbedded: !st.flt.skipEmbedded,
     textEmbeddedOnly: st.flt.skipEmbedded && st.flt.textEmbeddedOnly,
     readPictures: st.flt.readPictures,
+    verifyTrack: st.flt.verifyTrack,
     hideUnsynced: st.flt.hideUnsynced,
     keepAss: st.flt.keepAss,
     dropSounds: st.flt.dropSounds,
@@ -338,7 +342,7 @@
     sync: () => (accountProblem(true) ? (S.saved.aio || address() || uuid() ? "Check your AIOStreams sign-in" : "Needs your AIOStreams sign-in") : st.test.result?.signIn === "ok" && st.test.mark === testMark() ? `Connected: ${host(address())}` : accountMark() === "" ? "Connected (saved)" : accountMark() === st.checkedAio ? `Connected: ${host(address())}` : `${host(address())}, checked on Next`),
     sources: () => `${sourceCount()} ${sourceCount() === 1 ? "source" : "sources"}${addonCount() ? ", addons included" : ""}`,
     languages: () => { const l = langList().map(shownLang); return l.length ? andList(l.slice(0, 3)) + (l.length > 3 ? ` +${l.length - 3}` : "") : "None picked"; },
-    filters: () => [st.flt.allowMachine ? "Machine translations allowed" : "No machine translations", HI[st.hi], st.flt.hideUnsynced ? "Synced only" : "", st.flt.readPictures ? "Picture subtitles read" : "", st.flt.skipEmbedded ? (st.flt.textEmbeddedOnly ? "Picture subtitles not counted" : "") : "The file's languages listed too", perOf() > 1 ? `${perOf()} per language` : ""].filter(Boolean).join(" · "),
+    filters: () => [st.flt.allowMachine ? "Machine translations allowed" : "No machine translations", HI[st.hi], st.flt.hideUnsynced ? "Synced only" : "", st.flt.readPictures ? "Picture subtitles read" : "", st.flt.verifyTrack ? "File's subtitles checked by audio" : "", st.flt.skipEmbedded ? (st.flt.textEmbeddedOnly ? "Picture subtitles not counted" : "") : "The file's languages listed too", perOf() > 1 ? `${perOf()} per language` : ""].filter(Boolean).join(" · "),
     style: () => [st.flt.keepAss ? "Own styling kept" : "Plain text", st.flt.dropSounds ? "No sound descriptions" : "", st.flt.signs ? "Signs & songs" : "", st.flt.ownStyle ? "File's style" : "", st.styles.length ? `${st.styles.length} ${st.styles.length === 1 ? "style" : "styles"}` : "", styleLeftOver() ? "a picked look isn't added" : ""].filter(Boolean).join(" · "),
     finish: () => (st.url ? (st.inPlace ? "Saved" : "Created") : missingStep() ? `Waits for ${STEPS.find(([id]) => id === missingStep())[1]}` : editing ? "Ready to save" : "Ready to create")
   };
@@ -368,6 +372,9 @@
     `<div class="set"><div class="set-label">${lead}${marks ? `<span class="lbl-row"><label class="lbl" for="c-${name}">${label}</label>${marks}</span>` : `<label class="lbl" for="c-${name}">${label}</label>`}<p id="h-${name}">${help}</p></div><div class="set-control"><input class="field${type === "url" ? " mono" : ""}" id="c-${name}" data-field="${name}" type="${type}" placeholder="${esc(ph)}" value="${esc(val)}" spellcheck="false" autocomplete="off" aria-describedby="h-${name}"${extra}><p class="field-error" id="e-${name}" role="alert" hidden></p></div></div>`;
   // A key field: saved keys show as Saved (never the key), and can be dropped with Stop using.
   const RECOMMENDED = `<span class="tag rec">${icon("star")}Recommended</span>`;
+  // The rest of a switch's help: a question mark at the end of it that opens it, as a warning's mark does.
+  const more = (id, title, words) =>
+    ` <span class="info-wrap"><button type="button" class="info-btn" data-warn aria-expanded="false" aria-controls="warn-${id}" aria-label="More about ${esc(title)}">${icon("help")}</button><span class="info-pop warn-pop" id="warn-${id}" role="note" hidden>${words}</span></span>`;
   // A warning: a mark that is a button, named by what it warns of, opening the details.
   const warning = (id, topic, words) =>
     `<span class="info-wrap"><button type="button" class="tag warn" data-warn aria-expanded="false" aria-controls="warn-${id}">${icon("alert")}<span class="sr-only">Warning: </span>${topic}</button><span class="info-pop warn-pop" id="warn-${id}" role="note" hidden>${words}</span></span>`;
@@ -545,7 +552,7 @@
       `<p class="field-error" id="e-langs" role="alert" hidden></p>` +
       field("other", "Other languages", "Comma-separated, e.g. Greek, Thai", "Any language not in the list above.", st.other),
     filters: () => {
-      const flagRows = FILTERS.filter(([k]) => !STYLE.has(k)).map(([k, t, h]) => sw(k, t, h, st.flt[k])).join("");
+      const flagRows = FILTERS.filter(([k]) => !STYLE.has(k)).map(([k, t, h, rest]) => sw(k, t, rest ? h + more(k, t, rest) : h, st.flt[k])).join("");
       const hiRow = `<div class="set"><div class="set-label"><span class="lbl" id="hi-l">Hearing-impaired subtitles</span><p>For the other languages: include them, leave them out, or use only them. Dub captions always describe sounds; Style can take those out. With Only and Remove sound descriptions both on, those subtitles are picked and their descriptions taken out.</p></div><div class="set-control"><div class="seg" role="radiogroup" aria-labelledby="hi-l">${["include", "exclude", "only"].map((v) => `<button type="button" role="radio" data-hi="${v}" aria-checked="${st.hi === v}" aria-pressed="${st.hi === v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div></div></div>`;
       // Subtitles per language: one setting for every language, English Dub included, within what this server allows.
       const max = S.limits.perLanguageMax;

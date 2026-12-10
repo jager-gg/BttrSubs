@@ -13,6 +13,7 @@ const config = (over: Partial<SetupFacts["configs"][number]> = {}): SetupFacts["
   entryTimeoutMs: 11_000,
   hideUnsynced: false,
   readPictures: false,
+  verifyTrack: false,
   skipEmbedded: true,
   textEmbeddedOnly: false,
   openSubtitles: false,
@@ -82,6 +83,16 @@ describe("the setup check", () => {
     expect(ids(facts({ fileWaitMs: 6000, configs: [config({ hideUnsynced: true, entryTimeoutMs: 15_500 })] }))).toEqual([]);
     // Where the week's numbers already say so for the whole server, it is said once.
     expect(ids(facts({ listsWithFile: 40, listsFileLate: 9, configs: [strict] }))).toEqual(["files-late"]);
+  });
+
+  it("names the audio check's switch once two of the week's files carried subtitles off their audio, where it is off", () => {
+    expect(ids(facts({ configs: [config({ trackOffFiles: 1 })] }))).toEqual([]);
+    expect(ids(facts({ configs: [config({ trackOffFiles: 2 })] }))).toEqual(["track-off:1a2b3c4d/aaaaaa"]);
+    expect(ids(facts({ configs: [config({ trackOffFiles: 5, verifyTrack: true })] }))).toEqual([]);
+    expect(ids(facts({ configs: [config({ trackOffFiles: 5, sync: false })] }))).toEqual([]);
+    const [finding] = setupFindings(facts({ configs: [config({ trackOffFiles: 3 })] }));
+    expect(finding.found).toContain("3 of the files played this week");
+    expect(finding.go).toBe("configs");
   });
 
   it("says when picture subtitles would never be read: the switch on while the file's languages are left out", () => {

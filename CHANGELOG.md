@@ -2,6 +2,14 @@
 
 Each version is a tag (`v1.0.0`) with an image on GitHub's registry (`ghcr.io/jager-gg/bttrsubs:1.0.0`, `:1.0`, `:1` and `:latest`). Versions follow [semantic versioning](https://semver.org): a major version can need a step when upgrading, and its section says which.
 
+## [1.6.2]
+
+Subtitles stay in sync on files whose own subtitles are off the audio. Nothing to do when upgrading.
+
+- **Sync:** some files carry subtitles that are off their own audio, and other subtitles were timed by them. BttrSubs now listens to a little of the audio when it sees a sign of this, and times your subtitles by the voices instead.
+- **New switch, "Check the file's subtitles against its audio":** off by default. Turn it on if subtitles on your files are often a few seconds off: the audio is then checked more often, about 90 seconds of it per file.
+- **Songs:** opening and ending songs in styled subtitles are timed to your file's own song lines.
+
 ## [1.6.1]
 
 Nothing to do when upgrading.

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { accessRoutes, adminWrite, checkLimit, csrfToken, renewSession, requireRole, sessionRoles } from "./access.js";
 import { config, DEFAULTS } from "./config.js";
 import { passwordOf } from "./installUrls.js";
+import { trackOffBefore } from "./offtracks.js";
 import { fetchUntil, getCachedSubtitleFile, isDownloaded, knownMissing, listedPackHolds, storedSubtitleExt } from "./downloads.js";
 import { compareRanked, episodeOnScreen, filterAndRankDubtitles } from "./matching.js";
 import { LATE_ALTERNATES, lateAlternates, noteLateAlternates } from "./lateAlternates.js";
@@ -46,8 +47,9 @@ import { isWatched, watching } from "./turns.js";
 import { noteViewer, viewerAddress } from "./viewers.js";
 import { appPlaying } from "./aiostreamsJellyfin.js";
 import { jellyfinToken } from "./aiostreamsAccount.js";
-import { animeEpisodeId, animeShowIds, fileFoundIn, readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
-import { type ActivityDetail, amendActivity, listedRelease, clearActivity, clearErrors, clearLinkActivity, clearLinkErrors, undoClearActivity, undoClearErrors, undoClearLinkActivity, undoClearLinkErrors, count, downloadsToday, noteActivity, noteError, noteLinkKeys, noteLinkLabel, requestContext, scrub, setLinkLabel, statsView } from "./stats.js";
+import { TRACK_CHECK } from "./trackcheck.js";
+import { animeEpisodeId, animeShowIds, trackCheckUnderWay, fileFoundIn, readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
+import { type ActivityDetail, amendActivity, sourceGaveNoAnswer, listedRelease, clearActivity, clearErrors, clearLinkActivity, clearLinkErrors, undoClearActivity, undoClearErrors, undoClearLinkActivity, undoClearLinkErrors, count, downloadsToday, noteActivity, noteError, noteLinkKeys, noteLinkLabel, requestContext, scrub, setLinkLabel, statsView } from "./stats.js";
 import { serveUi, SOURCE_ICONS, webManifest } from "./ui.js";
 import { diagnosticsText } from "./diagnostics.js";
 import { sendLogs } from "./logs.js";
@@ -202,6 +204,13 @@ const BACKGROUND_SYNC_WAIT_MS = 2 * 60 * 1000;
  * file's own track against its voices (trackcheck.ts): its group (+3) and its service or source.
  */
 const FOR_RELEASE_MATCH = 4;
+/**
+ * A listed subtitle named for the playing release's group scores this much at least. Moved by the
+ * file's own track, it is the sign that sets a check of that track off where nothing else asks for one.
+ * Calibration (24 files with audio kept, 5 of them with a track off its voices): the sign showed on 2
+ * of the 5 and on 1 of the others; any listed subtitle moved showed on all 5 and on 7 of the others.
+ */
+const LISTED_GROUP_MATCH = 3;
 /**
  * SubDL allows a key 50 downloads a UTC day. Work a list starts (pre-syncing, opening packs, trying
  * fallbacks) may be for an episode nobody plays (AIOMetadata asks ahead for the next one), so once a
@@ -1224,20 +1233,31 @@ function addonRoutes(): express.Router {
       count("tracks.subdlSpared");
       return false;
     };
+    /**
+     * Whether a listed subtitle the file's track moves has that track checked against the audio: one
+     * named for the playing release's group, any on a file whose release had a track found off its
+     * voices before (offtracks.ts), and any where the configuration asks for it (Settings.verifyTrack).
+     */
+    const checksTrack = async (subtitle: RankedSubtitle, filename: string): Promise<boolean> =>
+      profile.verifyTrack || (subtitle.releaseMatch ?? 0) >= LISTED_GROUP_MATCH || (await trackOffBefore(filename));
     /** Starts the sync of one subtitle to the playing file, or joins the one running. */
-    const syncOne = (subtitle: RankedSubtitle, season: number | undefined, episode: number | undefined, code: string | undefined): Promise<SyncResult | undefined> =>
+    const syncOne = (subtitle: RankedSubtitle, season: number | undefined, episode: number | undefined, code: string | undefined, listed = false): Promise<SyncResult | undefined> =>
       playing && profile.aiostreamsUrl
-        ? syncCaptions(
-            syncKey(refOf(subtitle), season, episode, playing.filename, subtitle.pick),
-            () => getCachedSubtitleFile(refOf(subtitle), season, episode, { ...keys, addonUrl: subtitle.sealedUrl ? openUrl(subtitle.sealedUrl) : undefined }, subtitle.pick, subtitle.language),
-            profile.aiostreamsUrl,
-            playing.videoId,
-            playing.type,
-            playing.filename,
-            code,
-            // Named for the playing release by its group and its service or source (releaseMatch).
-            { forRelease: (subtitle.releaseMatch ?? 0) >= FOR_RELEASE_MATCH }
-          ).catch(() => undefined)
+        ? (listed ? checksTrack(subtitle, playing.filename) : Promise.resolve(false))
+            .then((checks) =>
+              syncCaptions(
+                syncKey(refOf(subtitle), season, episode, playing.filename, subtitle.pick),
+                () => getCachedSubtitleFile(refOf(subtitle), season, episode, { ...keys, addonUrl: subtitle.sealedUrl ? openUrl(subtitle.sealedUrl) : undefined }, subtitle.pick, subtitle.language),
+                profile.aiostreamsUrl as string,
+                playing.videoId,
+                playing.type,
+                playing.filename,
+                code,
+                // Named for the playing release by its group and its service or source (releaseMatch).
+                { forRelease: (subtitle.releaseMatch ?? 0) >= FOR_RELEASE_MATCH, listed: checks }
+              )
+            )
+            .catch(() => undefined)
         : Promise.resolve(undefined);
 
     // Whether the indexed sources cover the list (covered): each has answered, and every language
@@ -1316,7 +1336,7 @@ function addonRoutes(): express.Router {
           const [season, episode] = place(track.subtitle);
           if ((await lacks(track.subtitle, season, episode)) || !(await listMayFetch(track.subtitle))) continue;
           started++;
-          void syncOne(track.subtitle, season, episode, track.code);
+          void syncOne(track.subtitle, season, episode, track.code, true);
         }
         if (started) {
           count("lists.headStart");
@@ -1558,7 +1578,7 @@ function addonRoutes(): express.Router {
       // A file with no subtitle track whose audio is heard already syncs as quickly from what is kept.
       const quick = fileHas === true || (speechOnly && (await speechInHand(file)));
       if (quick && Date.now() < until() && (await listMayFetch(track.subtitle))) {
-        const own = syncOne(track.subtitle, track.season, track.episode, track.code).catch(() => undefined);
+        const own = syncOne(track.subtitle, track.season, track.episode, track.code, true).catch(() => undefined);
         if (track.alts.length && (await byListsEnd(unlessMisfit(own, key, until() - Date.now()))) === "misfit") ahead = fitting();
         await byListsEnd(own);
       }
@@ -1691,7 +1711,7 @@ function addonRoutes(): express.Router {
         const key = syncKey(refOf(track.subtitle), track.season, track.episode, playing.filename, track.subtitle.pick);
         let state = await knownSync(key, playing.filename);
         if (state === "unknown") {
-          const job = syncOne(track.subtitle, track.season, track.episode, track.code);
+          const job = syncOne(track.subtitle, track.season, track.episode, track.code, true);
           const result = await Promise.race([job, new Promise<"late">((resolve) => setTimeout(() => resolve("late"), Math.max(0, deadline + grace() - Date.now())).unref())]);
           // Timed by speech counts only on a file with no subtitle track, where speech is all there is.
           if (syncedWell(result)) state = "synced";
@@ -1769,7 +1789,7 @@ function addonRoutes(): express.Router {
           // Once the track's own subtitle fits nothing in the file's subtitle track, speech is all it
           // has left, and a fallback that fits the track beats that: the fallbacks are tried from then
           // on, beside its speech read, so the first that syncs is ready sooner for the download.
-          const own = syncOne(track.subtitle, track.season, track.episode, track.code);
+          const own = syncOne(track.subtitle, track.season, track.episode, track.code, true);
           if (syncedWell(await unlessMisfit(own, syncKey(refOf(track.subtitle), track.season, track.episode, playing.filename, track.subtitle.pick), BACKGROUND_SYNC_WAIT_MS))) return;
           for (const alt of track.alts) {
             if (!(await listMayFetch(alt))) continue;
@@ -2053,7 +2073,7 @@ function addonRoutes(): express.Router {
         if (!subtitle && error instanceof Error && error.name === "SourceSilent") subtitle = await inTime(listed, deadline).catch(() => undefined);
         // A pack without the episode or a subtitle in another language is an answer, and an error. A source
         // that gave none (no answer in time, a failed connection, a refusal for now) is said in the track.
-        const silent = error instanceof Error && (["SourceSilent", "TimeoutError", "AbortError", "TypeError"].includes(error.name) || /failed: HTTP (?:429|5\d\d)$/.test(error.message));
+        const silent = sourceGaveNoAnswer(error);
         if (!subtitle && !silent) throw error;
         if (!subtitle) {
           sourceSilent = true;
@@ -2181,8 +2201,12 @@ function addonRoutes(): express.Router {
             // Dub captions timed by the track while the English audio is heard, or a translation while
             // its file's track is checked against the voices: the read, under way since the list's sync,
             // is waited for within the budget, and they go out as the voices say.
-            if (synced.voicesPending || synced.trackCheckPending) {
-              const voiced = await syncedByVoices(key, async () => fetched, aio, vid, type, file, lang, deadline - Date.now());
+            // So does any subtitle of a file whose track is being checked: the voices may time it otherwise.
+            if (synced.voicesPending || synced.trackCheckPending || trackCheckUnderWay(file)) {
+              // A check of the track is waited for a few seconds at most (TRACK_CHECK.downloadWaitMs); past
+              // that, or past the budget, the subtitle goes out as it is synced now.
+              const wait = synced.voicesPending ? deadline - Date.now() : Math.min(deadline - Date.now(), TRACK_CHECK.downloadWaitMs);
+              const voiced = await syncedByVoices(key, async () => fetched, aio, vid, type, file, lang, wait);
               if (voiced) {
                 count("downloads.voicesWaited");
                 synced = voiced;

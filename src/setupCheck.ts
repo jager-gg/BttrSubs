@@ -42,6 +42,9 @@ export interface SetupFacts {
     entryTimeoutMs?: number;
     hideUnsynced: boolean;
     readPictures: boolean;
+    /** The file's own track is checked against its audio whenever it moves a listed subtitle, and the week's played files whose track was found off its voices. */
+    verifyTrack: boolean;
+    trackOffFiles?: number;
     skipEmbedded: boolean;
     textEmbeddedOnly: boolean;
     /** OpenSubtitles is among its sources, and whether machine translations may be picked. */
@@ -69,6 +72,12 @@ const LATE_LISTS = 20;
 /** A key refused in this share of at least this many of the week's calls. */
 const REFUSED_SHARE = 0.2;
 const REFUSED_CALLS = 10;
+
+/**
+ * A configuration with this many of the week's played files carrying a track off its voices plays such
+ * releases: one file can be a one-off, a second says there are more that show no sign.
+ */
+const TRACK_OFF_FILES = 2;
 
 /** The sources' names as the dashboard writes them, by the service a key is counted under. */
 const SERVICES: Record<string, string> = { subsource: "SubSource", subdl: "SubDL", wyzie: "Wyzie Subs", opensubtitles: "OpenSubtitles" };
@@ -176,6 +185,18 @@ export function setupFindings(facts: SetupFacts): SetupFinding[] {
         title: `${who}: a track can be listed before it is known not to sync`,
         found: `Only subtitles that sync is on, and a list waits ${seconds(facts.fileWaitMs)} for a slow file. A file that opens later has its tracks listed unchecked; one that then fits nothing says so when picked.`,
         fix: `Set FILE_WAIT_MS in the server's environment (${facts.maxFileWaitMs} ms at most) and restart it, then press Add to AIOStreams on this configuration.`
+      });
+    }
+    const off = c.trackOffFiles ?? 0;
+    if (c.sync && !c.verifyTrack && off >= TRACK_OFF_FILES) {
+      out.push({
+        id: `track-off:${c.id}`,
+        link: c.id,
+        level: "note",
+        title: `${who}: some files' own subtitles are off their audio`,
+        found: `The subtitles inside ${off} of the files played this week were off the audio, so they timed other subtitles off it too. Each was caught by a sign: a subtitle named for the release that didn't fit, or audio already heard. A file of the kind with no such sign goes unchecked.`,
+        fix: `Open the configuration and turn on "Check the file's subtitles against its audio". It reads about 90 seconds of a file's audio, once per file.`,
+        go: "configs"
       });
     }
     if (c.readPictures && c.skipEmbedded && !c.textEmbeddedOnly) {

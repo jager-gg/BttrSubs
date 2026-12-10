@@ -3,7 +3,7 @@
  * which of a subtitle's two timings it finds on the voices heard.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { TRACK_CHECK, trackCheckSpots, trackOffVoices, voicesSay, type VoiceSpot } from "../src/trackcheck.js";
+import { TRACK_CHECK, trackBesideVoices, trackCheckSpots, trackOffVoices, voicesSay, type VoiceSpot } from "../src/trackcheck.js";
 import { openBench, type Bench } from "./serve.js";
 import { episode, faithful, heard, indexFile, retimedByOthers } from "./synthetic.js";
 
@@ -176,5 +176,31 @@ describe("a subtitle timed by speech on a file whose own track is off the voices
     expect(outcome.log.some((line) => /the track is off the voices, not followed/.test(line))).toBe(true);
     expect(outcome.log.some((line) => /snapped|met by the file's own lines/.test(line))).toBe(false);
     expect(outcome.within!["0.1"]).toBe(1);
+  });
+});
+
+describe("a file's own track held beside a subtitle as it came", () => {
+  const film = voicesOf(31);
+  const came = linesFor(film, 32);
+  const spots = heardAt(film, [4 * 60_000, 9 * 60_000, 15 * 60_000, 19 * 60_000, 26 * 60_000, 33 * 60_000]);
+  // Six stretches: this film's voices come one every three seconds, a third as thick as an episode's lines.
+  /** The track of another cut: the same lines, seconds from the voices in every stretch. */
+  const anotherCut = linesFor(film, 33).map((start) => start + (start < 12 * 60_000 ? 2400 : start < 22 * 60_000 ? 5100 : 7900));
+
+  it("is beside the voices when it meets them no more than chance does and the subtitle is on them, moved lines or not", () => {
+    const said = trackBesideVoices(came, anotherCut, spots);
+    expect(said.off).toBe(true);
+    expect(said.subtitle.met).toBeGreaterThanOrEqual(TRACK_CHECK.minMet);
+    expect(said.subtitle.met * said.track.lines).toBeGreaterThanOrEqual(TRACK_CHECK.overOther * said.track.met * said.subtitle.lines);
+  });
+
+  it("stays when the track is on the voices itself, when no subtitle is, and when too little of it was heard", () => {
+    // The track made on this cut: on the voices, whatever a subtitle does.
+    expect(trackBesideVoices(came, linesFor(film, 34), spots).off).toBe(false);
+    // A subtitle of another film: on no voice here, so nothing speaks against the track.
+    expect(trackBesideVoices(linesFor(voicesOf(77), 35), anotherCut, spots).off).toBe(false);
+    // One short stretch: fewer of the track's lines than it is judged on.
+    expect(trackBesideVoices(came, anotherCut, heardAt(film, [6 * 60_000])).off).toBe(false);
+    expect(trackBesideVoices(came, anotherCut, []).off).toBe(false);
   });
 });

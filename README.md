@@ -120,6 +120,7 @@ Subtitle Cat starts switched off. It finds uploads the other sites lack, such as
 | Skip languages the file already has | On | A language the file already has full subtitles in is left out. English Dub is always listed |
 | Don't count picture subtitles | Off | For the switch above: a language the file has only as picture subtitles (PGS, VobSub) is still listed |
 | Read picture subtitles when nothing else fits | Off | Where no subtitle syncs for a language and the file has it only as picture subtitles (PGS), they are read into text once and listed from the next time the file is opened. Languages written in Latin letters |
+| Check the file's subtitles against its audio | Off | Some releases carry subtitles that are off the audio themselves, and time every other subtitle off it. On: whenever the file's subtitles move a listed subtitle by a second or more, about 90 seconds of its audio is heard, once per file, and subtitles are timed by the voices where the file's own are off them. Off: only where a subtitle named for your release is moved, or a file of the same release was found off before |
 | Machine and AI translations | Off | They can be picked too, ranked below every other subtitle |
 | Only subtitles that sync | Off | A subtitle that can't be synced to your file is left out, instead of listed as not synced. One still being checked when the list goes out stays listed |
 

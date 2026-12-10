@@ -258,3 +258,23 @@ describe("the dashboard's sources", () => {
     expect(config).not.toHaveProperty("statusInName");
   });
 });
+
+describe("a download its source gave no answer to", () => {
+  it("is told from a failure of this server's: no answer in time, a failed connection, a refusal for now, the source's own error", () => {
+    const named = (name: string) => Object.assign(new Error("x"), { name });
+    for (const error of [named("TimeoutError"), named("AbortError"), named("SourceSilent"), new TypeError("fetch failed"), new Error("download of ss1 failed: HTTP 500"), new Error("download of ss1 failed: HTTP 429")]) expect(stats.sourceGaveNoAnswer(error), error.message + error.name).toBe(true);
+    for (const error of [new Error("download of ss1 failed: HTTP 404"), new Error("not a subtitle"), "text"]) expect(stats.sourceGaveNoAnswer(error)).toBe(false);
+  });
+
+  it("is counted and listed by nothing that meets it after; another failure is listed", async () => {
+    const total = async (key: string) => (await stats.statsView("1.3.0")).days[0].total[key] ?? 0;
+    const before = [await total("downloads.noAnswer"), await total("errors.sync"), await total("errors.download")];
+    const unanswered = new Error("download of ss1 failed: HTTP 500");
+    stats.noteNoAnswer(unanswered);
+    stats.noteError("sync", unanswered);
+    stats.noteError("download", unanswered);
+    expect([await total("downloads.noAnswer"), await total("errors.sync"), await total("errors.download")]).toEqual([before[0] + 1, before[1], before[2]]);
+    stats.noteError("sync", new Error("download of ss1 failed: HTTP 500"));
+    expect(await total("errors.sync")).toBe(before[1] + 1);
+  });
+});

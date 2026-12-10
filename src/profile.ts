@@ -81,6 +81,8 @@ export interface Profile {
   textEmbeddedOnly: boolean;
   /** Read the file's picture subtitles as text where no subtitle syncs (see Settings.readPictures). */
   readPictures: boolean;
+  /** Check the file's own subtitle track against its audio whenever it moves a listed subtitle (see Settings.verifyTrack). */
+  verifyTrack: boolean;
   /** Leave out tracks known not to sync to the playing file (see Settings.hideUnsynced). */
   hideUnsynced: boolean;
   /** Send a subtitle uploaded as ASS as ASS (see Settings.keepAss). */
@@ -146,6 +148,12 @@ export interface Settings {
    * (pictureSubs.ts). Languages written in Latin letters.
    */
   readPictures?: boolean;
+  /**
+   * Check the playing file's own subtitle track against its audio whenever it moves a listed subtitle
+   * by a second or more (trackcheck.ts), at one read of the audio per file. Off: only where a subtitle
+   * named for the playing release is moved, or the release had a track found off its voices before.
+   */
+  verifyTrack?: boolean;
   /** Leave out tracks known not to sync to the playing file, instead of listing them unsynced. */
   hideUnsynced?: boolean;
   /**
@@ -486,6 +494,7 @@ export function profileFromSettings(settings: Settings, token: string): Profile 
     skipEmbedded: settings.keepEmbedded !== true,
     textEmbeddedOnly: settings.textEmbeddedOnly === true,
     readPictures: settings.readPictures === true,
+    verifyTrack: settings.verifyTrack === true,
     hideUnsynced: settings.hideUnsynced === true,
     keepAss: settings.keepAss === true,
     dropSounds: settings.dropSounds === true,
@@ -635,6 +644,7 @@ export interface LinkSummary {
   skipEmbedded: boolean;
   textEmbeddedOnly: boolean;
   readPictures: boolean;
+  verifyTrack: boolean;
   hideUnsynced: boolean;
   keepAss: boolean;
   dropSounds: boolean;
@@ -678,6 +688,7 @@ export function linkSummary(token: string): LinkSummary | undefined {
     skipEmbedded: s.keepEmbedded !== true,
     textEmbeddedOnly: s.textEmbeddedOnly === true,
     readPictures: s.readPictures === true,
+    verifyTrack: s.verifyTrack === true,
     hideUnsynced: s.hideUnsynced === true,
     keepAss: s.keepAss === true,
     dropSounds: s.dropSounds === true,

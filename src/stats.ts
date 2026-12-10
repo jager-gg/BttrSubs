@@ -760,8 +760,26 @@ export function scrub(message: string): string {
     .slice(0, 300);
 }
 
+/**
+ * Whether a subtitle's source gave no answer to a download: none in time, a failed connection, a
+ * refusal for now (429), or an error of its own server (5xx). The next subtitle in line is tried.
+ */
+export function sourceGaveNoAnswer(error: unknown): boolean {
+  return error instanceof Error && (["SourceSilent", "TimeoutError", "AbortError", "TypeError"].includes(error.name) || /failed: HTTP (?:429|5\d\d)$/.test(error.message));
+}
+
+/** Downloads a source gave no answer to: counted where they failed, and listed by nothing that meets them after. */
+const unanswered = new WeakSet<object>();
+
+/** A download its source gave no answer to: counted (downloads.noAnswer), not a failure of this server's to list. */
+export function noteNoAnswer(error: unknown): void {
+  count("downloads.noAnswer");
+  if (typeof error === "object" && error !== null) unanswered.add(error);
+}
+
 /** A failure worth showing on the stats page (also counted as errors.<where>). */
 export function noteError(where: string, error: unknown, what?: string): void {
+  if (typeof error === "object" && error !== null && unanswered.has(error)) return;
   // A pack refused for not holding the episode is BttrSubs doing its job, not an error.
   if (error instanceof Error && error.name === "EpisodeNotInPack") {
     count("downloads.notInPack");

@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.hoisted(() => {
   process.env.CACHE_DIR = ".cache-audiowindow-test";
 });
-import { adtsFields, adtsHeader, audioRanges, byteranges, openAudioWindow, resetAudioIndexes, type AudioWindow } from "../src/audiowindow.js";
+import { adtsFields, adtsHeader, audioRanges, byteranges, openAudioWindow, resetAudioIndexes, streamRangeInParts, type AudioWindow } from "../src/audiowindow.js";
 import { resetReads } from "../src/reads.js";
 
 // ---------- a stand-in host ----------
@@ -31,6 +31,8 @@ beforeAll(async () => {
     const ranges = [...(req.headers.range ?? "").matchAll(/(\d+)-(\d*)/g)].map((m) => [Number(m[1]), m[2] ? Math.min(Number(m[2]), file.length - 1) : file.length - 1]);
     if (!ranges.length || (ranges.length > 1 && name.startsWith("/whole-"))) return res.writeHead(200).end(Buffer.from(file));
     if (ranges.length > 1 && name.startsWith("/long-")) return res.writeHead(431).end();
+    // "busy-" turns down a range from the middle of the file: one that starts past its start and ends before its end.
+    if (name.startsWith("/busy-") && ranges.length === 1 && ranges[0][0] > 0 && ranges[0][1] < file.length - 1) return res.writeHead(503).end();
     if (ranges.length === 1 || name.startsWith("/one-")) {
       const [from, to] = ranges[0];
       return res.writeHead(206, { "Content-Range": `bytes ${from}-${to}/${file.length}` }).end(Buffer.from(file.subarray(from, to + 1)));
@@ -375,5 +377,43 @@ describe("a stretch of a Matroska file's audio", () => {
     const w = await openAudioWindow(`${base}/b.mkv`, 1, 10_500, 3000);
     await drain(w!);
     expect(rangesOf("b.mkv").at(-1)).toBe(`bytes=${m.clusterAt[10]}-`);
+  });
+});
+
+describe("a span of the file read over several connections", () => {
+  const span = Uint8Array.from({ length: 10_000 }, (_, i) => (i * 31 + (i >> 8)) & 0xff);
+  const whole = async (read: Awaited<ReturnType<typeof streamRangeInParts>>) => {
+    const got: number[] = [];
+    let next: number | undefined;
+    for await (const piece of read.pieces) {
+      // Each piece follows the one before it in the file.
+      if (next !== undefined) expect(piece.at).toBe(next);
+      next = piece.at + piece.data.length;
+      got.push(...piece.data);
+    }
+    return Uint8Array.from(got);
+  };
+
+  it("asks for each run in its own request and hands the bytes on in the file's order", async () => {
+    files.set("/parts.bin", span);
+    const read = await streamRangeInParts(`${base}/parts.bin`, 100, 9100, 3);
+    expect(await whole(read)).toEqual(span.subarray(100, 9100));
+    expect(read.received()).toBe(9000);
+    expect(asked.map((a) => a.split(" ")[1]).sort()).toEqual(["bytes=100-3099", "bytes=3100-6099", "bytes=6100-9099"]);
+  });
+
+  it("is one request when one connection is asked for, or the span is too short to cut", async () => {
+    files.set("/parts.bin", span);
+    expect(await whole(await streamRangeInParts(`${base}/parts.bin`, 100, 9100, 1))).toEqual(span.subarray(100, 9100));
+    expect(await whole(await streamRangeInParts(`${base}/parts.bin`, 100, 101, 3))).toEqual(span.subarray(100, 101));
+    expect(asked).toHaveLength(2);
+  });
+
+  it("reads on over one connection from where a run was turned down", async () => {
+    files.set("/busy-parts.bin", span);
+    const read = await streamRangeInParts(`${base}/busy-parts.bin`, 0, 10_000, 3);
+    expect(await whole(read)).toEqual(span);
+    // The first run, the two asked for beside it (the middle one turned down), then the rest in one.
+    expect(asked.map((a) => a.split(" ")[1])).toContain("bytes=3334-9999");
   });
 });

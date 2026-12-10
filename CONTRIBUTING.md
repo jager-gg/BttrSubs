@@ -54,7 +54,7 @@ npm run negatives    # every file against every subtitle that isn't its own: non
 | `src/cinemeta.ts` | A title's name, year, TVDB id, genres and country from Cinemeta, shared by the sources (and whether it is anime) |
 | `src/ids.ts`, `src/animelists.ts`, `src/anidb.ts`, `src/animetitles.ts` | Anime: ids other than IMDb, episode numbering, and a show's seasons by their own titles (the season map) |
 | `src/matching.ts`, `src/quality.ts` | Episode matching and ranking |
-| `src/sync.ts`, `src/align.ts`, `src/words.ts`, `src/trackcheck.ts` | Retiming a subtitle to the playing file (by its shifts, its lines, its words), and checking a file's own subtitle track against its voices |
+| `src/sync.ts`, `src/align.ts`, `src/words.ts`, `src/trackcheck.ts`, `src/offtracks.ts` | Retiming a subtitle to the playing file (by its shifts, its lines, its words), checking a file's own subtitle track against its voices, and remembering the releases whose track was off them |
 | `src/mkv.ts`, `src/mp4.ts`, `src/audiowindow.ts`, `src/oshash.ts` | Reading the playing file: its subtitle tracks' timing, stretches of its audio, its hash |
 | `src/vad.ts`, `src/vad-worker.ts`, `src/turns.ts` | Speech in the audio (Silero VAD), and whose turn it is to hear a file |
 | `src/pictures.ts`, `src/pictureText.ts`, `src/picture-worker.ts`, `src/pictureSubs.ts` | Picture subtitles (PGS) read as text: a block decoded and cut into rows, the line recogniser on its thread, a track's blocks read from the file, and the subtitle kept from them |

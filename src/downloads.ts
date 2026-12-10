@@ -11,7 +11,7 @@ import { gunzipSync } from "node:zlib";
 import { cachePath, writeFileWhole } from "./cache.js";
 import { fetchPublic, readCapped } from "./net.js";
 import { decodeSubtitle, utf16ToUtf8 } from "./text.js";
-import { count, noteError, noteKeyCall } from "./stats.js";
+import { count, noteError, noteKeyCall, noteNoAnswer, sourceGaveNoAnswer } from "./stats.js";
 import { retryAfterMs } from "./pace.js";
 import { downloadSubtitleArchive } from "./subsource.js";
 import { downloadSubtitleCat, notWrittenIn } from "./subtitlecat.js";
@@ -190,7 +190,8 @@ async function downloadOnce(ref: string, keys: SourceKeys): Promise<string> {
     try {
       await writeFileWhole(file, await fetchSource(ref, keys));
     } catch (error) {
-      noteError("download", error);
+      if (sourceGaveNoAnswer(error)) noteNoAnswer(error);
+      else noteError("download", error);
       throw error;
     }
   }

@@ -5,6 +5,7 @@
  * (test/synthetic.ts), every subtitle of a play against one stored file.
  */
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FileAnchors } from "../src/sync.js";
@@ -211,6 +212,26 @@ describe("a translation that fits nothing in the file's own track", () => {
     expect(await short.within(timed!.file, 300)).toBeGreaterThan(0.8);
   });
 
+  it("has how it sits on the file's own lines measured, and one kept without that measure is made again once", async () => {
+    const p = await play(record());
+    const short = await p.subtitle(condensed(), "Danish");
+    await short.run();
+    await (await p.subtitle(full(), "English")).run();
+    const timed = await short.run();
+    expect(timed?.reference).toBe("subtitle");
+    expect(timed?.near).toBeGreaterThanOrEqual(0);
+    expect(timed?.near).toBeLessThanOrEqual(1);
+    // A result kept before the measure was taken: asked for again, it is made again with it, and then kept.
+    const meta = timed!.file.replace(/\.[a-z]+$/, ".json");
+    const kept = JSON.parse(readFileSync(meta, "utf8"));
+    delete kept.near;
+    writeFileSync(meta, JSON.stringify(kept));
+    const again = await short.run();
+    expect(again?.near).toBe(timed?.near);
+    expect(JSON.parse(readFileSync(meta, "utf8")).near).toBe(timed?.near);
+    expect((await short.run())?.near).toBe(timed?.near);
+  });
+
   it("still refuses another episode's subtitle, and doesn't look at it twice", async () => {
     const p = await play(record());
     await (await p.subtitle(full(), "English")).run();
@@ -258,5 +279,97 @@ describe("a timing by another subtitle's lines that holds for part of the file o
   it("doesn't judge a part with too few lines", () => {
     const sparse = [...own.filter((t) => t < 30 * 60_000), 35 * 60_000 + 700, 39 * 60_000 + 700];
     expect(sync.keptLinesMissed(sparse, kept)).toBeUndefined();
+  });
+});
+
+describe("a subtitle on the voices that fits nothing in a track off them", () => {
+  const ep = episode(171, { minutes: 44 });
+  const cuts = [11 * 60_000, 23 * 60_000, 34 * 60_000];
+  const shifts = [-4400, -3300, -5600, -6100];
+  /** The file's own track: another cut's, seconds off the voices in every stretch, its lines joined and split otherwise. */
+  const track = stepped(retimedByOthers(faithful(ep.lines), 173, { jitter: 1200, merge: 0.3, split: 0.3 }), cuts, shifts);
+  const record = () => ({ ...indexFile(ep.duration, [track]), audio: 1, bitrate: 1_000_000 });
+  /** A translation on the voices that the track times, in stretches; and one on the voices too, with half the lines, most of them run together, that it can't. */
+  const full = () => faithful(ep.lines);
+  const condensed = () => runOn(without(retimedByOthers(faithful(ep.lines), 175, { jitter: 150 }), 174, 0.5), 176, { merge: 0.6 });
+  /** What a check of the file's audio keeps: the voices in stretches of 30 s, enough of them for a subtitle this thin. */
+  const heardSpots = () => {
+    const voices = heard(ep.lines, 177);
+    return [3, 6, 14, 17, 26, 29, 37].map((minute) => ({ from: minute * 60_000, to: minute * 60_000 + 30_000 })).map((s) => ({ ...s, speech: voices.filter((v) => v.start >= s.from && v.start < s.to) }));
+  };
+  const hear = async () => {
+    const { cacheKey, cachePath } = await import("../src/cache.js");
+    const filename = `Show.S01E${String(files).padStart(2, "0")}.mkv`;
+    await writeFile(path.join(cachePath("anchors"), `${cacheKey({ kind: "file-anchors", filename })}.spots`), JSON.stringify(heardSpots()));
+  };
+
+  it("is moved onto the track by a subtitle that fits it while the file's audio is unheard, and goes out as it came once it has been", async () => {
+    const p = await play(record());
+    const short = await p.subtitle(condensed(), "Danish");
+    await short.run();
+    expect((await (await p.subtitle(full(), "English")).run())?.anchors.length).toBeGreaterThan(0);
+    const moved = await short.run();
+    expect(moved?.reference).toBe("subtitle");
+    expect(await short.within(moved!.file, 1000)).toBeLessThan(0.2);
+    await hear();
+    const again = await short.run("-heard");
+    expect(again?.asCame).toBe(true);
+    expect(await short.within(again!.file, 300)).toBeGreaterThan(0.95);
+  });
+
+  it("goes out as it came on audio heard to time another subtitle by speech, with no check of the file's audio", async () => {
+    // The file's readings hold the same stretches as windows heard for speech; nothing is kept for a check.
+    const heardForSpeech = heardSpots().map((s) => ({ from: s.from, to: s.to, cues: [], speech: s.speech, heard: true }));
+    const base = record();
+    const p = await play({ ...base, windows: [...base.windows, ...heardForSpeech].sort((a, b) => a.from - b.from), speechBy: "silero" });
+    const short = await p.subtitle(condensed(), "Danish");
+    await short.run();
+    // The translation the track would move by seconds is on the voices as it came: it goes out so, and its lines are kept in the track's place.
+    const whole = await p.subtitle(full(), "English");
+    const first = await whole.run();
+    expect(first?.asCame).toBe(true);
+    expect(await whole.within(first!.file, 300)).toBeGreaterThan(0.95);
+    const again = await short.run("-again");
+    expect(again?.reference).toBe("voiced");
+    expect(await short.within(again!.file, 300)).toBeGreaterThan(0.9);
+    // The file's release is remembered as one whose track was found off its voices.
+    const { trackOffBefore, forgetOffTracks } = await import("../src/offtracks.js");
+    forgetOffTracks();
+    expect(await trackOffBefore(`Show.S01E99.mkv`)).toBe(true);
+    expect(await trackOffBefore(`Other.Show.S01E99.mkv`)).toBe(false);
+  });
+
+  it("has its lines kept in the track's place when the audio lands, so one matched to the track is timed by them when next asked for", async () => {
+    const p = await play(record());
+    const short = await p.subtitle(condensed(), "Danish");
+    await short.run();
+    await (await p.subtitle(full(), "English")).run();
+    // One made on the track's own cut: where the track has it, as it came, and off the voices with it.
+    const matched = await p.subtitle(stepped(retimedByOthers(faithful(ep.lines), 178, { jitter: 100 }), cuts, shifts), "Arabic");
+    const before = await matched.run();
+    expect(await matched.within(before!.file, 1000)).toBeLessThan(0.2);
+    await short.run();
+    const filename = `Show.S01E${String(files).padStart(2, "0")}.mkv`;
+    await sync.keepWhatIsOnTheVoices(filename, heardSpots());
+    await hear();
+    const after = await matched.run();
+    expect(after?.reference).toBe("voiced");
+    expect(await matched.within(after!.file, 300)).toBeGreaterThan(0.9);
+  });
+
+  it("has the file's audio asked for when it is the one a list names, and is marked as waiting for it", async () => {
+    const { cachePath } = await import("../src/cache.js");
+    const p = await play(record());
+    const short = await p.subtitle(condensed(), "Danish");
+    await short.run();
+    await (await p.subtitle(full(), "English")).run();
+    const file = path.join(cachePath("subs"), short.name);
+    const filename = `Show.S01E${String(files).padStart(2, "0")}.mkv`;
+    const ask = (key: string, opts: { listed?: boolean }) => sync.syncCaptions(key, async () => ({ file }), AIOSTREAMS, `tt0000001:1:${files}`, "series", filename, "Danish", opts);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await ask(short.key + "-other", {}))?.trackCheckPending).toBeUndefined();
+    expect((await ask(short.key + "-listed", { listed: true }))?.trackCheckPending).toBe(true);
+    // How it sits on a track under check says nothing yet: no closer subtitle is looked for meanwhile.
+    expect(await sync.knownNear(short.key + "-listed")).toBeUndefined();
   });
 });

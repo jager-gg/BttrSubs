@@ -27,6 +27,15 @@ export const TRACK_CHECK = {
   spanMs: 30_000,
   /** The most a file's check may read: its bit rate over the stretches heard. Heavier files hear two, or none. */
   maxBytes: 160e6,
+  /** Connections each stretch is read over: a download waits for the check, so it is read as fast as its host gives. */
+  readParts: 3,
+  /**
+   * The longest a download waits for a check under way, inside its own budget; past it the subtitle
+   * goes out as the track times it, synced all the same.
+   * Calibration (one file, each step timed apart): the audio index 1.0 s, three stretches read and
+   * decoded at once 2.5 s, the voices found in 0.5 s.
+   */
+  downloadWaitMs: 5000,
   /** A line start this near a voice starting has met it. */
   meetMs: 150,
   /** A line shows about this long before its voice. */
@@ -192,4 +201,34 @@ function onVoices(starts: number[], spots: VoiceSpot[], voices: number[][]): { m
 /** Enough line starts on a voice, far enough over chance, for a timing to count as on the voices. */
 function onTheVoices(counted: { met: number; lines: number }, chance: number): boolean {
   return counted.met >= TRACK_CHECK.minMet && counted.met >= TRACK_CHECK.overChance * chance * counted.lines;
+}
+
+/**
+ * Whether the voices heard put a subtitle on them as it came and the file's own track beside them:
+ * every line start inside a stretch heard counts, the track's own and the subtitle's. The subtitle is
+ * on the voices as in voicesSay. The track is beside them when it isn't on them by the same measure,
+ * over at least TRACK_CHECK.trackLines of its lines, and the subtitle's lines meet a voice
+ * TRACK_CHECK.overOther times as often as the track's do.
+ *
+ * voicesSay holds a subtitle's two timings against each other and counts only the lines the track
+ * moves, so a stretch heard where the track moves nothing leaves it too few lines to say; and it
+ * can't speak for a subtitle the track fits nowhere. This asks the voices about the track itself.
+ * A subtitle on the voices is where the speech is, so timing the others by its lines is right
+ * whether the track was off them or only looked so in the stretches heard.
+ *
+ * Calibration (11 files heard for a check, 3 stretches of 30 s each, every cached subtitle of the
+ * episode as it came): on 6 the track met a voice 0.7 to 2.2 times what chance gives and a subtitle
+ * 4.4 to 6.2 times, 2.1 to 6.9 times the track's rate; on 2 the track met them 2.5 and 3.6 times
+ * chance with a subtitle at 1.8 and 1.5 times its rate, and stays; on 3 no subtitle was on the voices.
+ */
+export function trackBesideVoices(came: number[], track: number[], spots: VoiceSpot[]): TrackOff {
+  const { voices, chance } = heardVoices(spots);
+  const subtitle = onVoices(came, spots, voices);
+  const own = onVoices(track, spots, voices);
+  const off =
+    onTheVoices(subtitle, chance) &&
+    own.lines >= TRACK_CHECK.trackLines &&
+    !onTheVoices(own, chance) &&
+    subtitle.met * own.lines >= TRACK_CHECK.overOther * own.met * subtitle.lines;
+  return { off, subtitle, track: own, chance };
 }

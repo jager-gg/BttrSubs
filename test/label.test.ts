@@ -64,6 +64,12 @@ describe("listing synced subtitles only", async () => {
     expect(setupState(base).current?.hideUnsynced).toBe(false);
     expect(setupState({ ...base, hideUnsynced: true }).current?.hideUnsynced).toBe(true);
   });
+  it("carries the audio check's switch the same way", () => {
+    expect(profileFromSettings(base, "t").verifyTrack).toBe(false);
+    expect(profileFromSettings({ ...base, verifyTrack: true }, "t").verifyTrack).toBe(true);
+    expect(setupState(base).current?.verifyTrack).toBe(false);
+    expect(setupState({ ...base, verifyTrack: true }).current?.verifyTrack).toBe(true);
+  });
   it("carries the picture-subtitle switches the same way: off unless the link asks, and back on the configure page", () => {
     expect(profileFromSettings(base, "t")).toMatchObject({ textEmbeddedOnly: false, readPictures: false });
     expect(profileFromSettings({ ...base, textEmbeddedOnly: true, readPictures: true }, "t")).toMatchObject({ textEmbeddedOnly: true, readPictures: true });
