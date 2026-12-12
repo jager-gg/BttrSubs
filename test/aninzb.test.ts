@@ -71,6 +71,18 @@ describe("an episode's subtitles from aninzb's releases", () => {
     expect(await source.aninzbSubtitles({ type: "movie", id: "tt9100009", imdbId: "tt9100009" } as never, "Film", ["english"])).toEqual([]);
   });
 
+  it("drops an answer to a name that holds no release of that name: the index's every show for a name it can't read", async () => {
+    const others = ["[TEAM] Other Show - 05 [1080p]", "Another.One.S01E05.1080p.WEB-DL-CREW", "[TEAM] Third Title - S01E05"];
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ items: others.map((name) => ({ filename: name, season: 1, episode: 5, subtitles: [fileOf(name, 2, "eng")] })) })));
+    expect(await source.aninzbSubtitles(request(3), "Unread Show", ["english"])).toEqual([]);
+    // One release under the show's name vouches for the answer: its other releases go by its other names.
+    const mixed = ["[TEAM] Shou Taitoru - 05 [1080p]", "Show.Title.S01E05.1080p.WEB-DL-CREW"];
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ items: mixed.map((name) => ({ filename: name, season: 1, episode: 5, subtitles: [fileOf(name, 2, "eng")] })) })));
+    expect((await source.aninzbSubtitles(request(4), "Show Title", ["english"])).map((r) => r.releaseInfo?.[0])).toEqual(mixed);
+    expect(source.answersName([{ filename: "Show.Name.S01E05" }], "Show: Name!")).toBe(true);
+    expect(source.answersName([{ filename: "Show.Name.S01E05" }], "#")).toBe(false);
+  });
+
   it("reads a track's language from its file's name", () => {
     expect(source.trackLanguage(fileOf("Show.S01E05", 3, "eng"))).toBe("english");
     expect(source.trackLanguage(fileOf("Show.S01E05", 7, "ara", "srt"))).toBe("arabic");

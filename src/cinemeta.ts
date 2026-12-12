@@ -26,7 +26,26 @@ export function runtimeOf(text: unknown): number | undefined {
 
 const DAY = 24 * 60 * 60;
 
-export function metaOf(type: string, imdbId: string): Promise<TitleMeta | undefined> {
+/**
+ * The name Cinemeta gives a record IMDb has merged into another: an id that stands for no title any
+ * more. Nothing is listed under it and it has no name to search by, so it is no title here either.
+ */
+const DUPLICATE_NAME = /^#DUPE#$/i;
+
+/** What Cinemeta says about a title; undefined for one it doesn't know, and for a merged duplicate's id (isDuplicateTitle). */
+export async function metaOf(type: string, imdbId: string): Promise<TitleMeta | undefined> {
+  const meta = await recordOf(type, imdbId);
+  return meta && !DUPLICATE_NAME.test(meta.name) ? meta : undefined;
+}
+
+/** Whether Cinemeta holds this id as a duplicate merged into another record: false when it can't be asked. */
+export async function isDuplicateTitle(type: string, imdbId: string): Promise<boolean> {
+  const meta = await recordOf(type, imdbId);
+  return Boolean(meta && DUPLICATE_NAME.test(meta.name));
+}
+
+/** Cinemeta's record of an id as it stands, a duplicate's too. */
+function recordOf(type: string, imdbId: string): Promise<TitleMeta | undefined> {
   const kind = type === "movie" ? "movie" : "series";
   const under = askingMeta.get(`${kind}:${imdbId}`);
   if (under) return under;

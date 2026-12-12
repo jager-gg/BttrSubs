@@ -2,6 +2,13 @@
 
 Each version is a tag (`v1.0.0`) with an image on GitHub's registry (`ghcr.io/jager-gg/bttrsubs:1.0.0`, `:1.0`, `:1` and `:latest`). Versions follow [semantic versioning](https://semver.org): a major version can need a step when upgrading, and its section says which.
 
+## [1.6.3]
+
+Nothing to do when upgrading.
+
+- **Anime:** fixed subtitles not being found for titles whose catalog entry had been merged into another. These titles are now resolved to the correct entry.
+- **Sync:** a file whose full subtitle track is wrongly marked as "forced" is now timed by that track, so subtitles sync on it.
+
 ## [1.6.2]
 
 Subtitles stay in sync on files whose own subtitles are off the audio. Nothing to do when upgrading.

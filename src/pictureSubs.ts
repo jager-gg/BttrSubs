@@ -14,7 +14,7 @@ import path from "node:path";
 import { writeFileAtomic } from "./cache.js";
 import { pictureFileName, picturesFolder } from "./kept.js";
 import { languageCode, languageTitle } from "./langcodes.js";
-import { pictureLines } from "./mkv.js";
+import { forcedByLines, pictureLines } from "./mkv.js";
 import { pictureTracks, readPictureLines, scriptOf, type PictureLine, type PictureTrack } from "./pictureText.js";
 import { backgroundReadFits } from "./reads.js";
 import { count } from "./stats.js";
@@ -90,10 +90,14 @@ export async function pictureNote(ask: Pick<PictureAsk, "filename" | "imdbId" | 
   }
 }
 
-/** The file's full picture track in a language: a plain one before one for the hearing impaired, the longest of its kind. */
+/**
+ * The file's full picture track in a language: a plain one before one for the hearing impaired, the
+ * longest of its kind. A forced flag is held to the track's lines (forcedByLines).
+ */
 export function trackFor(tracks: PictureTrack[], language: string): PictureTrack | undefined {
   const wanted = language.toLowerCase();
-  const dialogue = tracks.filter((t) => !t.track.forced && !NOT_DIALOGUE.test(t.track.name) && t.places.length >= MIN_LINES * 2);
+  const fullest = Math.max(0, ...tracks.map((t) => t.places.length));
+  const dialogue = tracks.filter((t) => !forcedByLines(t.track.forced, t.places.length, fullest) && !NOT_DIALOGUE.test(t.track.name) && t.places.length >= MIN_LINES * 2);
   const sizes = dialogue.map((t) => t.places.length).sort((a, b) => a - b);
   const middle = sizes[sizes.length >> 1] ?? 0;
   const mine = dialogue.filter((t) => languageTitle(t.track.language).toLowerCase() === wanted && t.places.length >= middle * FULL_SHARE);

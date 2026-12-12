@@ -84,7 +84,9 @@ async function episodeItems(request: StremioSubtitleRequest, showName: string | 
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const body = (await response.json()) as { items?: Item[] };
-    const items = (body.items ?? []).filter((item) => item.subtitles?.length);
+    const all = body.items ?? [];
+    // Asked by name, an answer with no release of that name is not about the show (answersName).
+    const items = placed || answersName(all, showName as string) ? all.filter((item) => item.subtitles?.length) : [];
     await writeJsonCache("results", key, items, EPISODE_TTL_S);
     return items;
   } catch (error) {
@@ -94,6 +96,20 @@ async function episodeItems(request: StremioSubtitleRequest, showName: string | 
     }
     return [];
   }
+}
+
+/** A name as its letters and digits alone, lower case: how a show's name is looked for in a release's. */
+const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * Whether an answer to a search by name is about that show at all: at least one of its releases is
+ * named for it. The index answers a name it can't read with every show's episode of that number, and
+ * a release's tracks would then be another show's. A show's releases under its other names stand
+ * beside one under this name, so one is enough.
+ */
+export function answersName(items: Array<{ filename?: string }>, showName: string): boolean {
+  const wanted = plain(showName);
+  return wanted.length > 0 && items.some((item) => plain(item.filename ?? "").includes(wanted));
 }
 
 /** Whether a release's name is this episode's, where it gives a season and episode at all: its own numbering there is sometimes wrong. */

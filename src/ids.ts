@@ -11,9 +11,10 @@
  * map is how such a name is read (matching.ts).
  */
 import { anidbAnime, anidbConfigured } from "./anidb.js";
-import { animeEpisode, animeLists, showEntries } from "./animelists.js";
+import { animeEpisode, animeLists, placesOfKitsu, showEntries, showIdsOfKitsu } from "./animelists.js";
 import { datasetAnime, datasetEnabled, distinctTitles } from "./animetitles.js";
 import { cacheKey, readJsonCache, writeJsonCache } from "./cache.js";
+import { isDuplicateTitle } from "./cinemeta.js";
 import type { SeasonMap } from "./types.js";
 
 const KITSU = "https://anime-kitsu.strem.fun";
@@ -79,12 +80,35 @@ async function kitsuMap(kitsuId: string): Promise<KitsuMap | undefined> {
   return undefined;
 }
 
-/** "kitsu:1000:13" -> { imdbId: "tt0000004", season: 1, episode: 13 }, or undefined when it can't be mapped. */
-export async function kitsuToImdb(id: string): Promise<Mapped | undefined> {
+/**
+ * Where the anime lists file a Kitsu entry, when the IMDb id its own metadata gives is a duplicate
+ * IMDb has merged into another record (isDuplicateTitle): the sources hold nothing under such an id,
+ * and it has no name to search by. Undefined when the id is a title, or the lists don't place the entry.
+ */
+async function listedInstead(kitsuId: number, episode: number | undefined, imdbId: string, type: string): Promise<Mapped | undefined> {
+  if (!(await isDuplicateTitle(type, imdbId).catch(() => false))) return undefined;
+  if (episode === undefined) {
+    const other = (await showIdsOfKitsu(kitsuId)).find((other) => /^tt\d+$/.test(other) && other !== imdbId);
+    return other ? { imdbId: other } : undefined;
+  }
+  for (const place of await placesOfKitsu(kitsuId, episode)) {
+    const [other, season, number] = place.split(":");
+    if (other !== imdbId) return { imdbId: other, season: Number(season), episode: Number(number) };
+  }
+  return undefined;
+}
+
+/**
+ * "kitsu:1000:13" -> { imdbId: "tt0000004", season: 1, episode: 13 }, or undefined when it can't be mapped.
+ * `type`: what the entry is asked for as ("series" or "movie"), for telling a duplicate id (listedInstead).
+ */
+export async function kitsuToImdb(id: string, type = "series"): Promise<Mapped | undefined> {
   const parsed = parseKitsuId(id);
   if (!parsed) return undefined;
   const map = await kitsuMap(parsed.kitsuId);
   if (!map?.imdbId || !/^tt\d+$/.test(map.imdbId)) return undefined;
+  const instead = await listedInstead(Number(parsed.kitsuId), parsed.episode, map.imdbId, type).catch(() => undefined);
+  if (instead) return instead;
   if (parsed.episode === undefined) return { imdbId: map.imdbId };
   // A special (IMDb season 0) is looked up as before: by its Kitsu number, as if in season 1.
   const known = map.episodes[parsed.episode]?.[0] ? map.episodes[parsed.episode] : undefined;

@@ -21,7 +21,7 @@ import { decodeSubtitle } from "./text.js";
 import { languageCode, sameLanguage } from "./langcodes.js";
 import { count, noteError, requestContext, scrub } from "./stats.js";
 import { heardSpeech } from "./vad.js";
-import { dialogueLines, isTextCodec, pictureLines, readMkvTiming, readMkvTracks, sharedHead, type MkvTrack } from "./mkv.js";
+import { dialogueLines, forcedByLines, isTextCodec, pictureLines, readMkvTiming, readMkvTracks, sharedHead, type MkvTrack } from "./mkv.js";
 import { readMp4Timing } from "./mp4.js";
 import { readFileHash } from "./oshash.js";
 import { openAudioWindow, type AudioWindow } from "./audiowindow.js";
@@ -2700,9 +2700,10 @@ export function pickTrack(streams: ProbedStream[]): ProbedStream | undefined {
  * The file's subtitle tracks to time by, best first. Only their timing is used, never their words,
  * so the language matters little: a text track in any language beats a picture one (PGS, VobSub),
  * whose line times are known less exactly. Then English, then tracks titled Full or Dialogue. Signs,
- * songs and forced tracks time too few lines and are never candidates.
+ * songs and forced tracks time too few lines and are never candidates. `lines`: how many lines each
+ * track holds, by index, where that is known: of tracks ranked alike, the fuller one goes first.
  */
-export function rankTracks(streams: ProbedStream[]): ProbedStream[] {
+export function rankTracks(streams: ProbedStream[], lines?: Map<number, number>): ProbedStream[] {
   const signs = (s: ProbedStream) => /sign|song|forced/i.test(s.tags?.title ?? "") || Boolean(s.disposition?.forced);
   const usable = streams.filter((s) => s.codec_type === "subtitle" && (TEXT_CODECS.test(s.codec_name ?? "") || IMAGE_CODECS.test(s.codec_name ?? "")) && !signs(s));
   const rank = (s: ProbedStream) => {
@@ -2714,7 +2715,7 @@ export function rankTracks(streams: ProbedStream[]): ProbedStream[] {
     if (/full|dialog/i.test(s.tags?.title ?? "")) r += 2;
     return r;
   };
-  return [...usable].sort((x, y) => rank(y) - rank(x) || x.index - y.index);
+  return [...usable].sort((x, y) => rank(y) - rank(x) || (lines?.get(y.index) ?? 0) - (lines?.get(x.index) ?? 0) || x.index - y.index);
 }
 
 /** More text tracks read beside the first one, to time by when it doesn't fit (see trackChoice). */
@@ -3775,7 +3776,7 @@ async function indexAnchors(url: string, filename: string, duration: number, aud
   if (!timing) return undefined;
   const CODECS: Record<string, string> = { "S_TEXT/ASS": "ass", "S_ASS": "ass", "S_TEXT/SSA": "ssa", "S_SSA": "ssa", "S_TEXT/UTF8": "subrip", "S_TEXT/ASCII": "subrip", "S_TEXT/WEBVTT": "webvtt", "S_HDMV/PGS": "hdmv_pgs_subtitle", tx3g: "mov_text", text: "mov_text", wvtt: "webvtt" };
   const lines = new Map<number, Cue[]>();
-  const streams: ProbedStream[] = [];
+  const held: MkvTrack[] = [];
   for (const t of timing.tracks) {
     if (t.type !== "subtitle" || !CODECS[t.codec]) continue;
     // Picture tracks (PGS) give shows and clears, not lengths: see pictureLines.
@@ -3783,9 +3784,12 @@ async function indexAnchors(url: string, filename: string, duration: number, aud
     const dialogue = t.codec === "S_HDMV/PGS" ? pictureLines(entries) : dialogueLines(entries);
     if (dialogue.length < INDEX_MIN_LINES) continue;
     lines.set(t.index, dialogue);
-    streams.push({ index: t.index, codec_type: "subtitle", codec_name: CODECS[t.codec], tags: { language: t.language, title: t.name }, disposition: { forced: t.forced ? 1 : 0 } });
+    held.push(t);
   }
-  const ranked = rankTracks(streams);
+  // The index gives every track's lines, so a forced flag is held to them (forcedByLines).
+  const fullest = Math.max(0, ...[...lines.values()].map((l) => l.length));
+  const streams: ProbedStream[] = held.map((t) => ({ index: t.index, codec_type: "subtitle", codec_name: CODECS[t.codec], tags: { language: t.language, title: t.name }, disposition: { forced: forcedByLines(t.forced, lines.get(t.index)?.length ?? 0, fullest) ? 1 : 0 } }));
+  const ranked = rankTracks(streams, new Map([...lines].map(([index, l]) => [index, l.length])));
   if (!ranked.length) return undefined;
   // Text tracks first (rankTracks); a picture track is the reference only when there's no text one,
   // and other picture tracks aren't kept beside it (they'd need reading the same way).

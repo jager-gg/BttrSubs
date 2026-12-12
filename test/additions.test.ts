@@ -527,10 +527,18 @@ describe("the subtitle track to time against", () => {
     expect(rankTracks([sub(2, "jpn"), sub(3, "eng", "hdmv_pgs_subtitle"), sub(4, "eng"), sub(5, "spa")]).map((t) => t.index)).toEqual([4, 2, 5, 3]);
   });
   it("falls back to another language when there's no English, never to signs", async () => {
-    const { pickTrack } = await import("../src/sync.js");
+    const { pickTrack, rankTracks } = await import("../src/sync.js");
+    const { forcedByLines } = await import("../src/mkv.js");
     expect(pickTrack([sub(2, "eng", "ass", "Signs"), sub(3, "spa")])?.index).toBe(3);
     expect(pickTrack([sub(2, "fre", "subrip", "", 1), sub(3, "por", "subrip")])?.index).toBe(3);
     expect(pickTrack([sub(2, "eng", "ass", "Songs")])).toBeUndefined();
+    // Where each track's lines are known, the fuller of two ranked alike goes first, and a forced flag is held to the lines.
+    expect(rankTracks([sub(3, "eng", "hdmv_pgs_subtitle"), sub(4, "eng", "hdmv_pgs_subtitle")], new Map([[3, 33], [4, 279]])).map((t) => t.index)).toEqual([4, 3]);
+    expect(rankTracks([sub(3, "eng", "hdmv_pgs_subtitle"), sub(4, "eng", "hdmv_pgs_subtitle")]).map((t) => t.index)).toEqual([3, 4]);
+    expect(forcedByLines(true, 279, 279)).toBe(false);
+    expect(forcedByLines(true, 140, 279)).toBe(false);
+    expect(forcedByLines(true, 33, 279)).toBe(true);
+    expect(forcedByLines(false, 33, 279)).toBe(false);
     expect(pickTrack([{ index: 1, codec_type: "audio", codec_name: "aac" }])).toBeUndefined();
   });
 });

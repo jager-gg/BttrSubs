@@ -627,6 +627,18 @@ export async function readMkvTracks(url: string, timeoutMs = 10000): Promise<{ d
   return head && head.tracks.length ? { duration: msOf(head), tracks: head.tracks } : undefined;
 }
 
+// ---------- a track's forced flag ----------
+
+/**
+ * Whether a track flagged as forced is one by its lines, where the file's index gives every track's:
+ * a forced track holds signs and translated asides, a fraction of what a full track holds. One with
+ * at least half the lines of the file's fullest track is a full track whatever its flag says, and is
+ * treated like any other.
+ */
+export function forcedByLines(flagged: boolean, lines: number, fullest: number): boolean {
+  return flagged && lines * 2 < fullest;
+}
+
 // ---------- text codecs ----------
 
 /** Text subtitle codecs (the rest are pictures: PGS, VobSub). */

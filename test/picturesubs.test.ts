@@ -153,6 +153,9 @@ describe("the track read for a language", () => {
     const few = [track(3, "eng", "English", 1100), track(4, "fre", "French", 1180), track(5, "ita", "", 90)];
     expect(trackFor(few, "italian")).toBeUndefined();
     expect(trackFor(few, "french")?.track.number).toBe(4);
+    // A track flagged forced that holds a full track's lines is the full one; the thin one beside it isn't.
+    const flagged = [track(3, "eng", "", 558, true), track(4, "eng", "", 66)];
+    expect(trackFor(flagged, "english")?.track.number).toBe(3);
     // The file's only track has nothing to be measured against, and is taken.
     expect(trackFor([track(5, "ita", "", 90)], "italian")?.track.number).toBe(5);
   });

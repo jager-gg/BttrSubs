@@ -777,7 +777,7 @@ function addonRoutes(): express.Router {
       // Kitsu ids (AIOStreams' Jellyfin server sends them for anime) are mapped to IMDb season/episode.
       // The original id stays as stremioRequest.id, which AIOStreams understands for the sync lookup.
       // A first look-up can take up to 16 s; it goes on after the deadline and is cached for the next ask.
-      const mapped = await inTime(kitsuToImdb(stremioRequest.id), undefined, "Kitsu's ids");
+      const mapped = await inTime(kitsuToImdb(stremioRequest.id, stremioRequest.type), undefined, "Kitsu's ids");
       if (mapped) {
         stremioRequest.imdbId = mapped.imdbId;
         stremioRequest.season = mapped.season;
