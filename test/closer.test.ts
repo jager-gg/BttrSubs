@@ -64,6 +64,17 @@ describe("a search for a closer subtitle", () => {
     expect(Date.now() - began).toBeLessThan(1000);
     done(undefined);
   });
+  it("forgets a search begun before the file's lines were replaced by others, and keeps one begun after", async () => {
+    const found = { ref: "ss6", season: 1, episode: 5, near: 0.95 };
+    await closerSearch(...at, "ss5", async () => found);
+    const began = Date.now();
+    // Lines kept before the search began, or never: its answer stands.
+    expect(await closerThan(...at, "ss5", 0, async () => undefined)).toMatchObject({ ref: "ss6" });
+    expect(await closerThan(...at, "ss5", 0, async () => began - 60_000)).toMatchObject({ ref: "ss6" });
+    // Lines kept since: it measured closeness to the ones they replaced.
+    expect(await closerThan(...at, "ss5", 0, async () => began + 1000)).toBeUndefined();
+    expect(await closerThan(...at, "ss5", 0)).toBeUndefined();
+  });
   it("answers nothing when the search fails", async () => {
     expect(await closerSearch(...at, "ss4", async () => { throw new Error("source down"); })).toBeUndefined();
   });

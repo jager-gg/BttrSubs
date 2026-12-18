@@ -288,6 +288,50 @@ describe("the settings that were only in .env", () => {
     expect(view("animeTitlesDataset")).toMatchObject({ env: "ANIME_TITLES_DATASET", source: "default", value: true });
     expect(view("logDays")).toMatchObject({ env: "LOG_DAYS", source: "default", value: 7 });
     expect(view("logMaxMb")).toMatchObject({ env: "LOG_MAX_MB", source: "default", value: 50 });
+    expect(view("cacheDays")).toMatchObject({ env: "CACHE_DAYS", source: "default", value: 14 });
+    expect(view("readingsDays")).toMatchObject({ env: "READINGS_DAYS", source: "default", value: 60 });
+  });
+
+  it("set how long the cache keeps an unused file, and a shorter length deletes what is past it at once", async () => {
+    for (const bad of ["0", "366", "2.5", "long"]) {
+      await refused({ cacheDays: bad }, "cacheDays");
+      await refused({ readingsDays: bad }, "readingsDays");
+    }
+    const { cachePath } = await import("../src/cache.js");
+    const { mkdirSync, utimesSync } = await import("node:fs");
+    const aged = (folder: string, name: string, days: number) => {
+      const file = path.join(cachePath(folder), name);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "kept");
+      const at = new Date(Date.now() - days * 86_400_000);
+      utimesSync(file, at, at);
+      return file;
+    };
+    const week = aged("downloads", "settings-test-10-days.bin", 10);
+    const reading = aged("anchors", "settings-test-10-days.json", 10);
+    const recent = aged("downloads", "settings-test-2-days.bin", 2);
+    const gone = async (file: string) => {
+      for (let i = 0; i < 50 && existsSync(file); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+      return !existsSync(file);
+    };
+    try {
+      // Longer changes nothing on disk.
+      expect((await set({ cacheDays: "30" })).status).toBe(200);
+      expect(config.cacheDays).toBe(30);
+      expect(existsSync(week)).toBe(true);
+      // Shorter than the file's age: it goes now; the reading has its own length.
+      expect((await set({ cacheDays: "5" })).status).toBe(200);
+      expect(await gone(week)).toBe(true);
+      expect(existsSync(recent)).toBe(true);
+      expect(existsSync(reading)).toBe(true);
+      expect((await dataOf()).server.cache).toMatchObject({ keepDays: 5, readingsDays: 60 });
+      expect((await set({ readingsDays: "7" })).status).toBe(200);
+      expect(await gone(reading)).toBe(true);
+    } finally {
+      await reset("cacheDays", "readingsDays");
+    }
+    expect(config.cacheDays).toBe(14);
+    expect(config.readingsDays).toBe(60);
   });
 
   it("take OpenSubtitles' API key, use it at once, and never show or log it", async () => {
@@ -452,7 +496,7 @@ describe("the settings that were only in .env", () => {
 
   it("show on the dashboard in named groups, each with its words, and the state beside them", async () => {
     const data = await dataOf();
-    expect(data.settingGroups).toEqual(["Access", "AIOStreams", "Subtitle sources", "Reading files", "Anime", "Lists and timing", "Logs and updates"]);
+    expect(data.settingGroups).toEqual(["Access", "AIOStreams", "Subtitle sources", "Reading files", "Anime", "Lists and timing", "Storage and updates"]);
     expect(data.settings.map((x) => x.key)).toEqual([...settings.SETTING_KEYS]);
     for (const x of data.settings) {
       expect(data.settingGroups).toContain(x.group);

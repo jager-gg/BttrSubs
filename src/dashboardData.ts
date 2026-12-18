@@ -87,7 +87,7 @@ export interface DashboardSetting {
 }
 
 /** The groups of the Settings section, in order. */
-const SETTING_GROUPS = ["Access", "AIOStreams", "Subtitle sources", "Reading files", "Anime", "Lists and timing", "Logs and updates"] as const;
+const SETTING_GROUPS = ["Access", "AIOStreams", "Subtitle sources", "Reading files", "Anime", "Lists and timing", "Storage and updates"] as const;
 
 /** Seconds in the largest unit that holds them whole: 21600 is 6 hours. */
 function inUnit(seconds: number): { value: number; unit: "minutes" | "hours" | "days" } {
@@ -208,8 +208,32 @@ export function dashboardSettings(views: SettingView[] = settingsView()): Dashbo
       kind: "duration"
     },
     timeZone: { group: "Lists and timing", label: "Time zone", help: "The clock every time on this dashboard is shown in. Days are still counted in UTC.", kind: "zone" },
+    cacheDays: {
+      group: "Storage and updates",
+      label: "Cache kept",
+      help: "Days a saved file is kept without being used: downloaded and synced subtitles, search results, signs and songs. A file played again within that time loads at once; after it, its first play's work is done again. Fewer days delete the older files at once.",
+      kind: "number",
+      unit: "days",
+      min: RANGES.cacheDays[0],
+      max: RANGES.cacheDays[1],
+      whole: true,
+      hint: `From ${RANGES.cacheDays[0]} to ${RANGES.cacheDays[1]}`,
+      invalid: `Whole days, from ${RANGES.cacheDays[0]} to ${RANGES.cacheDays[1]}.`
+    },
+    readingsDays: {
+      group: "Storage and updates",
+      label: "File readings kept",
+      help: "Days what was read from a video file is kept without being used: where its own subtitle lines fall, or the speech heard in it. It is small, and making it again reads the file from its host, so it is kept longer than the rest. Fewer days delete the older ones at once.",
+      kind: "number",
+      unit: "days",
+      min: RANGES.readingsDays[0],
+      max: RANGES.readingsDays[1],
+      whole: true,
+      hint: `From ${RANGES.readingsDays[0]} to ${RANGES.readingsDays[1]}`,
+      invalid: `Whole days, from ${RANGES.readingsDays[0]} to ${RANGES.readingsDays[1]}.`
+    },
     logDays: {
-      group: "Logs and updates",
+      group: "Storage and updates",
       label: "Log days kept",
       help: "Days of log files kept in the cache folder, today included, so the log outlives an update. Fewer days delete the older files at once; 0 writes none.",
       kind: "number",
@@ -222,7 +246,7 @@ export function dashboardSettings(views: SettingView[] = settingsView()): Dashbo
       invalid: `Whole days, from 0 (no log files) to ${RANGES.logDays[1]}.`
     },
     logMaxMb: {
-      group: "Logs and updates",
+      group: "Storage and updates",
       label: "Log size limit",
       help: "The most the log files take together. Past it, the oldest day is deleted first, and a day that fills it alone stops being written until the next.",
       kind: "number",
@@ -233,7 +257,7 @@ export function dashboardSettings(views: SettingView[] = settingsView()): Dashbo
       invalid: `A number of MB, from ${RANGES.logMaxMb[0]} to ${thousands(RANGES.logMaxMb[1])}.`
     },
     updateCheck: {
-      group: "Logs and updates",
+      group: "Storage and updates",
       label: "Check for updates",
       help: "Once a day, asks GitHub whether a newer BttrSubs is out, and says so in the sidebar. It sends nothing about this server. Updating is still yours to do.",
       kind: "toggle",
@@ -308,6 +332,7 @@ export interface DashboardData {
     keepAss: boolean;
     dropSounds: boolean;
     signs: boolean;
+    songFonts: boolean;
     ownStyle: boolean;
     styles: number;
     /** Its settings are known here, so it can be configured and its install URL copied. */
@@ -330,7 +355,7 @@ export interface DashboardData {
   linkClears: Record<string, { errorsAt: number; canUndoErrors: boolean; activityAt: number; canUndoActivity: boolean }>;
   keys: Array<{ id: string; service: string; tag: string; link: string | null; weekCalls: number; testCalls: number; refused: number; lastAt: number; lastRefusedAt: number; meters: Array<{ label: string; used: number; max: number; note: string }> }>;
   sources: Array<{ id: string; calls: number; downloads: number; failures: number; picked: number; served: number; synced: number }>;
-  server: { cores: number; cpuPercent: number | null; memMb: number; memPeakMb: number; containerMemory: boolean; uptimeS: number; cache: { bytes: number; files: number }; disk: { freeBytes: number; totalBytes: number } | null };
+  server: { cores: number; cpuPercent: number | null; memMb: number; memPeakMb: number; containerMemory: boolean; uptimeS: number; cache: { bytes: number; files: number; keepDays: number; readingsDays: number }; disk: { freeBytes: number; totalBytes: number } | null };
   settings: DashboardSetting[];
   settingGroups: readonly string[];
   settingsStatus: SettingsStatus;
@@ -469,6 +494,7 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
         keepAss: set?.keepAss ?? false,
         dropSounds: set?.dropSounds ?? false,
         signs: set?.signs ?? false,
+        songFonts: set?.songFonts ?? false,
         ownStyle: set?.ownStyle ?? false,
         styles: set?.styles ?? 0,
         known: Boolean(set)
@@ -526,7 +552,7 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
       memPeakMb: Math.max(today.peak?.memMb ?? 0, n.memMb ?? n.rssMb),
       containerMemory: n.memMb !== undefined,
       uptimeS: view.uptimeS,
-      cache: n.cache,
+      cache: { ...n.cache, keepDays: config.cacheDays, readingsDays: config.readingsDays },
       disk: n.disk ?? null
     },
     settings: dashboardSettings(),

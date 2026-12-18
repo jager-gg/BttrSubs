@@ -61,3 +61,39 @@ describe("a song the file's own lines place elsewhere than the spoken lines arou
     expect(moves(text, fileStarts())).toEqual([]);
   });
 });
+
+describe("a signs track's song, its lines cut where another release cut them", () => {
+  /** The release's spoken lines, in the track beside the signs. */
+  const beside = captionCues(script(talk()), ".ass");
+  /** A longer opening: twenty-two lines, unevenly apart. */
+  const LONG = Array.from({ length: 22 }, (_, i) => 1000 + i * 3700 + ((i * 7) % 5) * 310);
+  const lyrics = (lines = LONG) => lines.map((s) => event("OP - TL", s, s + 3000));
+  const karaoke = LONG.flatMap((s) => [event("OP - Romaji", s - 400, s + 300, "{\\pos(10,10)}la"), event("OP - Romaji", s + 300, s + 3200, "{\\pos(40,10)}la")]);
+  const signs = script([...lyrics(), ...karaoke, event("Title", 95_000, 99_000, "{\\pos(100,100)}Episode")]);
+  const spokenInFile = SPOKEN.map((s) => s + 11_600);
+  /** The file holds nineteen of the song's twenty-two lines, 900 ms later than written. */
+  const file = [...LONG.filter((_, i) => i % 8 !== 3).map((s) => s + 900), ...spokenInFile];
+
+  it("moves from the looser share up, the karaoke over it too", () => {
+    expect(songMoves(signs, beside, () => 11_600, file)).toEqual([]);
+    const found = songMoves(signs, beside, () => 11_600, file, 0.8);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ met: 19, lines: 22, from: 600 });
+    expect(Math.abs(found[0].by - (900 - 11_600))).toBeLessThanOrEqual(300);
+  });
+
+  it("stays when the file's lines hold it at two places", () => {
+    expect(songMoves(signs, beside, () => 11_600, [...file, ...LONG.map((s) => s + 20_900)], 0.8)).toEqual([]);
+  });
+
+  it("stays with fewer lines than tell the looser share from chance", () => {
+    const short = script(lyrics(LONG.slice(0, 15)));
+    const held = [...LONG.slice(0, 15).filter((_, i) => i % 8 !== 3).map((s) => s + 900), ...spokenInFile];
+    expect(songMoves(short, beside, () => 11_600, held, 0.8)).toEqual([]);
+  });
+
+  it("stays among a file's lines that are mostly not its own", () => {
+    const crowded = [...file, ...Array.from({ length: 60 }, (_, i) => 2500 + i * 1450)];
+    expect(songMoves(signs, beside, () => 11_600, crowded, 0.8)).toEqual([]);
+  });
+});

@@ -70,6 +70,12 @@ describe("listing synced subtitles only", async () => {
     expect(setupState(base).current?.verifyTrack).toBe(false);
     expect(setupState({ ...base, verifyTrack: true }).current?.verifyTrack).toBe(true);
   });
+  it("carries the songs' fonts switch with signs on, and not without", () => {
+    expect(profileFromSettings(base, "t").songFonts).toBe(false);
+    expect(profileFromSettings({ ...base, signs: true, songFonts: true }, "t").songFonts).toBe(true);
+    expect(profileFromSettings({ ...base, songFonts: true }, "t").songFonts).toBe(false);
+    expect(setupState({ ...base, signs: true, songFonts: true }).current?.songFonts).toBe(true);
+  });
   it("carries the picture-subtitle switches the same way: off unless the link asks, and back on the configure page", () => {
     expect(profileFromSettings(base, "t")).toMatchObject({ textEmbeddedOnly: false, readPictures: false });
     expect(profileFromSettings({ ...base, textEmbeddedOnly: true, readPictures: true }, "t")).toMatchObject({ textEmbeddedOnly: true, readPictures: true });
@@ -123,5 +129,25 @@ describe("whether a sync is good enough to serve", () => {
     expect(syncedWell(undefined)).toBe(false);
     expect(syncedWell("late")).toBe(false);
     expect(syncedWell("wait")).toBe(false);
+  });
+});
+
+describe("a sync's timing in words", async () => {
+  const { describeTiming } = await import("../src/app.js");
+  const timed = (offsets: number[], more: Record<string, unknown> = {}) => ({ file: "x.srt", anchors: offsets.map((offset, i) => ({ from: i * 60000, offset, score: 1 })), ...more }) as never;
+
+  it("gives one shift where the windows agree to within a line's reach", () => {
+    expect(describeTiming(timed([1200, 1240, 1180, 1300]))).toBe("shift +1240 ms");
+    expect(describeTiming(timed([-800, -800, -800]))).toBe("shift -800 ms");
+  });
+
+  it("gives both ends of one stretch whose shifts drift apart, and each stretch of several", () => {
+    // Steps of under a second each, 1.3 s from first to last: no one shift is the file's.
+    expect(describeTiming(timed([11360, 11080, 11600, 12160, 12360, 12400, 11920], { voiceShift: 240 }))).toBe("shift +11080 to +12400 ms, voices +240 ms");
+    expect(describeTiming(timed([100, 100, -2300, -2300, -5500]))).toBe("3 stretches: +0.1 s, then -2.3 s, then -5.5 s");
+  });
+
+  it("keeps the one figure for a subtitle timed line by line", () => {
+    expect(describeTiming(timed([-4707, -4200, -5100], { byLines: true }))).toBe("line by line -4707 ms");
   });
 });

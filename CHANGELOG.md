@@ -2,6 +2,17 @@
 
 Each version is a tag (`v1.0.0`) with an image on GitHub's registry (`ghcr.io/jager-gg/bttrsubs:1.0.0`, `:1.0`, `:1` and `:latest`). Versions follow [semantic versioning](https://semver.org): a major version can need a step when upgrading, and its section says which.
 
+## [1.6.4]
+
+Signs and songs arrive on the first play, songs can keep their own fonts, and several sync fixes. Nothing to do when upgrading.
+
+- **Signs and songs, faster:** for dubbed anime, signs and songs are found in seconds on a first play, and the release that had them is tried first for the next episodes.
+- **New switch, "Songs in their own fonts":** off by default. On, opening and ending songs are sent with the fonts they were made in, for players that read fonts carried in a subtitle.
+- **Songs:** a dub's opening and ending lyrics are timed to your file's own song lines.
+- **Sync:** the first minutes of a subtitle timed in parts no longer land seconds off. Another episode's subtitle is refused where it passed before. A subtitle that is on the voices is no longer swapped for one that follows a file's off-audio track.
+- **Stability:** fixed a crash while reading a file's audio from hosts that close the connection after each answer.
+- **Settings:** how long the cache and the file readings are kept can now be set.
+
 ## [1.6.3]
 
 Nothing to do when upgrading.

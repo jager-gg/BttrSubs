@@ -184,12 +184,12 @@ describe("a song too heavy to send", () => {
 });
 
 describe("an ASS script by section", () => {
-  it("keeps its info, styles and events, leaves its fonts out, and writes back what it read", () => {
+  it("keeps its info, styles, events and fonts, and writes back what it read", () => {
     const script = parseScript(signsTrack(["Dialogue: 0,0:00:05.00,0:00:07.00,Sign,,0,0,0,,{\\pos(960,200)}SHOP, OPEN"]))!;
     expect(script.styles.map((s) => s[0])).toEqual(["Sign", "OP-Romaji", "Warning"]);
     expect(script.events[0].values.at(-1)).toBe("{\\pos(960,200)}SHOP, OPEN");
     const again = writeScript(script);
-    expect(again).not.toContain("[Fonts]");
+    expect(script.fonts).toEqual(["fontname: gandhi.ttf", "M2*<SOMEDATA"]);
     expect(parseScript(again)).toEqual(script);
   });
 
@@ -201,6 +201,33 @@ describe("an ASS script by section", () => {
     expect(playRes(parseScript(signsTrack([]))!)).toEqual({ x: 1920, y: 1080 });
     expect(playRes(parseScript(signsTrack([], ["PlayResY: 720"]))!)).toEqual({ x: 960, y: 720 });
     expect(playRes(parseScript(signsTrack([], []))!)).toEqual({ x: 384, y: 288 });
+  });
+});
+
+describe("a script that carries its fonts", () => {
+  const FONT = ["fontname: Lyric_0.ttf", ";abc[def]ghi", "[AB]", "M!!1"];
+  const text = [
+    "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1920", "PlayResY: 1080", "",
+    "[V4+ Styles]", `Format: ${STYLE_FORMAT.join(", ")}`, "Style: Song,Lyric,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,8,10,10,10,1", "",
+    "[Fonts]", ...FONT, "",
+    "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", "Dialogue: 0,0:00:01.00,0:00:04.00,Song,,0,0,0,,{\\pos(960,80)}la la"
+  ].join("\n");
+
+  it("keeps them as written, a line like a section's name or a comment among them, and the events after them", () => {
+    const script = parseScript(text)!;
+    expect(script.fonts).toEqual(FONT);
+    expect(script.events).toHaveLength(1);
+    expect(parseScript(writeScript(script))!.fonts).toEqual(FONT);
+  });
+
+  it("sends them with English Dub's lines", () => {
+    const merged = mergeWithSigns({ dub: "1\n00:00:10,000 --> 00:00:12,000\nHello there.\n", ext: ".srt", signs: parseScript(text) });
+    expect(parseScript(merged.text)!.fonts).toEqual(FONT);
+    expect(merged.text).toContain("Hello there.");
+  });
+
+  it("writes no section for a script without any", () => {
+    expect(writeScript(parseScript(text.replace(/\[Fonts\][^]*?\n\n/, ""))!)).not.toContain("[Fonts]");
   });
 });
 
@@ -447,7 +474,7 @@ describe("a release's signs on Anime Tosho", () => {
         { name: "[Group] Show - S01E05.mkv", englishVoicesOnly: false, tracks: [track("00002aaa", "English [CC]"), track("00002aab", "Signs & Songs", { forced: true }), track("00002aac", "Dialogue")] }
       ]
     };
-    expect(signsOf(rel, request, undefined)).toEqual([{ signs: "at00002aab", partner: "at00002aac", full: false, signsName: "Signs & Songs", release: rel.title }]);
+    expect(signsOf(rel, request, undefined)).toEqual([{ signs: "at00002aab", partner: "at00002aac", full: false, signsName: "Signs & Songs", release: rel.title, pack: { release: 1, name: "[Group] Show - S01E05.mkv" } }]);
     const fullOnly = { ...rel, files: [{ name: "[Group] Show - S01E05.mkv", englishVoicesOnly: false, tracks: [track("00003aaa", "English [CC]"), track("00003aab", "Full Subtitles")] }] };
     expect(signsOf(fullOnly, request, undefined)).toMatchObject([{ signs: "at00003aab", partner: "at00003aab", full: true }]);
     const captionsOnly = { ...rel, files: [{ name: "[Group] Show - S01E05.mkv", englishVoicesOnly: false, tracks: [track("00004aaa", "English [CC]")] }] };

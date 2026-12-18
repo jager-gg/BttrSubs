@@ -190,6 +190,8 @@ Set these in `.env`. Most can also be changed on the dashboard without a restart
 | `UPDATE_CHECK` | `on` | Once a day, ask GitHub whether a newer release is out, so the dashboard can say so | Yes |
 | `LOG_DAYS` | `7` | Days of log files kept in the cache volume. `0` keeps none | Yes |
 | `LOG_MAX_MB` | `50` | The most the log files take together | Yes |
+| `CACHE_DAYS` | `14` | Days a saved file is kept without use: downloaded and synced subtitles, search results, signs and songs | Yes |
+| `READINGS_DAYS` | `60` | Days what was read from a video file is kept without use | Yes |
 | `PORT` | `7000` | The port inside the container | No |
 
 [docs/configuration.md](docs/configuration.md) has longer notes on these, including the limits BttrSubs keeps with AniDB and the timeout AIOStreams needs for `LIST_BUDGET_MS`.

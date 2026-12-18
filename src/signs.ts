@@ -31,6 +31,8 @@ export interface Script {
   eventFormat: string[];
   /** Each event's values in eventFormat's order, its text whole. */
   events: Array<{ kind: "Dialogue" | "Comment"; values: string[] }>;
+  /** The fonts the script carries for its own styles: its [Fonts] section's lines as written. */
+  fonts?: string[];
 }
 
 export const STYLE_FORMAT = ["Name", "Fontname", "Fontsize", "PrimaryColour", "SecondaryColour", "OutlineColour", "BackColour", "Bold", "Italic", "Underline", "StrikeOut", "ScaleX", "ScaleY", "Spacing", "Angle", "BorderStyle", "Outline", "Shadow", "Alignment", "MarginL", "MarginR", "MarginV", "Encoding"];
@@ -47,6 +49,11 @@ export function parseScript(text: string): Script | undefined {
   // A leading byte order mark is whitespace to \s.
   for (const raw of text.replace(/^\s+/, "").split(/\r?\n/)) {
     const line = raw.trim();
+    // A font's lines are any characters, a bracketed run or a leading semicolon among them: only a section the script format names ends them.
+    if (section === "fonts" && line && !/^\[(?:script info|v4\+? styles|events|graphics|aegisub [^\]]*)\]$/i.test(line)) {
+      (script.fonts ??= []).push(line);
+      continue;
+    }
     const head = /^\[([^\]]+)\]$/.exec(line);
     if (head) {
       section = head[1].trim().toLowerCase();
@@ -86,7 +93,8 @@ export function writeScript(script: Script): string {
     "[Events]",
     `Format: ${script.eventFormat.join(", ")}`,
     ...script.events.map((e) => `${e.kind}: ${e.values.join(",")}`),
-    ""
+    "",
+    ...(script.fonts?.length ? ["[Fonts]", ...script.fonts, ""] : [])
   ].join("\n");
 }
 
@@ -476,7 +484,7 @@ export const MAX_MERGED_BYTES = 4_500_000;
  */
 export function mergeWithSigns({ dub, ext, signs, own, look, raise, maxBytes }: { dub: string; ext: string; signs?: Script; own?: OwnStyle; look?: Look; raise?: number; maxBytes?: number }): MergeResult {
   const base: Script = signs
-    ? { info: [...signs.info], styleFormat: [...signs.styleFormat], styles: signs.styles.map((v) => [...v]), eventFormat: [...signs.eventFormat], events: signs.events.map((e) => ({ kind: e.kind, values: [...e.values] })) }
+    ? { ...(signs.fonts ? { fonts: signs.fonts } : {}), info: [...signs.info], styleFormat: [...signs.styleFormat], styles: signs.styles.map((v) => [...v]), eventFormat: [...signs.eventFormat], events: signs.events.map((e) => ({ kind: e.kind, values: [...e.values] })) }
     : { info: [`PlayResX: ${own?.playResX ?? 384}`, `PlayResY: ${own?.playResY ?? PLAIN_HEIGHT}`, "WrapStyle: 0", "ScaledBorderAndShadow: yes"], styleFormat: [...STYLE_FORMAT], styles: [], eventFormat: [...EVENT_FORMAT], events: [] };
   setInfo(base, "ScriptType", "v4.00+");
   // The canvas written out: a script without one is drawn on 384x288, and the dub's style is sized for what it is drawn on.

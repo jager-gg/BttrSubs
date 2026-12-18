@@ -361,8 +361,12 @@ function layout(slots: Slot[], ratio: number, within: [number, number]): Layout 
   return { moved, map, beside };
 }
 
-/** The script with its songs set piece by piece in a font players lack laid out again; undefined when nothing changes. */
-export function respaceSongs(text: string): { text: string; lines: number } | undefined {
+/**
+ * The script with its songs set piece by piece in a font players lack laid out again; undefined when
+ * nothing changes. Fonts in `have` (lower case) are ones the player is sent with the script: their
+ * pieces stay where they are.
+ */
+export function respaceSongs(text: string, have?: Set<string>): { text: string; lines: number } | undefined {
   if (!/\\(?:pos|move)\(/.test(text) || /^\[Fonts\]/im.test(text)) return undefined;
   const script = parseScript(text);
   if (!script) return undefined;
@@ -385,7 +389,7 @@ export function respaceSongs(text: string): { text: string; lines: number } | un
     const body = ev.values[tx] ?? "";
     const tags = [...body.matchAll(/\{([^}]*)\}/g)].map((m) => m[1]).join("");
     const font = /\\fn([^\\}]+)/.exec(tags)?.[1] ?? style?.font ?? "";
-    if (!style || COMMON.has(font.trim().toLowerCase())) continue;
+    if (!style || COMMON.has(font.trim().toLowerCase()) || have?.has(font.trim().toLowerCase())) continue;
     const pos = POS.exec(tags);
     const move = MOVE.exec(tags);
     if (!pos && !move) continue;
@@ -649,13 +653,14 @@ export const laidOut = (text: string) => text.includes(LAID_OUT);
 
 /**
  * An ASS or SSA script with its songs laid out again (respaceSongs) and marked LAID_OUT, done as it is
- * saved (synced, or signs kept) so no download waits for it; any other subtitle as it is.
+ * saved (synced, or signs kept) so no download waits for it; any other subtitle as it is. Fonts in
+ * `have` are sent with the script (respaceSongs).
  */
-export function laidOutForPlayers(text: string, ext: string): string {
+export function laidOutForPlayers(text: string, ext: string, have?: Set<string>): string {
   if (!/^\.(ass|ssa)$/i.test(ext) || laidOut(text)) return text;
   const head = /^\[Script Info\][^\n]*\n/im;
   if (!head.test(text)) return text;
-  const out = respaceSongs(text)?.text ?? text;
+  const out = respaceSongs(text, have)?.text ?? text;
   return out.replace(head, (line) => `${line}${LAID_OUT}${line.endsWith("\r\n") ? "\r\n" : "\n"}`);
 }
 

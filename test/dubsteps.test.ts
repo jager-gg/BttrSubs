@@ -69,6 +69,21 @@ describe("a step in dub captions' timing", () => {
     expect(dubStepsEarned(anchors, captions, sparse)[0].offset).toBe(-15700);
   });
 
+  it("gives a run that no window measured its neighbour's shift, unless its own lines speak clearly for it", () => {
+    const measured = (anchors: Anchor[], firsts: Array<number | undefined>) => anchors.map((a, k) => ({ from: a.from, measured: { offset: firsts[k] ?? a.offset, score: 1, alternatives: [] } }));
+    // One shift throughout; the first two windows were read 600 ms from it, each away from its own first fit.
+    const flat = dubOf(lines, () => 7000);
+    const anchors = anchorsAt([-6400, -6400, ...Array.from({ length: 18 }, () => -7000)]);
+    const unmeasured = measured(anchors, [9000, -15000]);
+    expect(dubStepsEarned(anchors, flat, lines, unmeasured).map((a) => a.offset)).toEqual(Array.from({ length: 20 }, () => -7000));
+    // The same reading where those windows measured it themselves: kept, as its lines meet no worse there than chance allows.
+    expect(dubStepsEarned(anchors, flat, lines, measured(anchors, [])).slice(0, 2).map((a) => a.offset)).toEqual(dubStepsEarned(anchors, flat, lines).slice(0, 2).map((a) => a.offset));
+    // A real step there, read away from the windows' first fits all the same: its lines keep it.
+    const stepped = dubOf(lines, (t) => (t < 120000 ? 15500 : 7000));
+    const real = anchorsAt([-15500, -15500, ...Array.from({ length: 18 }, () => -7000)]);
+    expect(dubStepsEarned(real, stepped, lines, measured(real, [9000, 3000])).slice(0, 2).map((a) => a.offset)).toEqual([-15500, -15500]);
+  });
+
   it("leaves one run as it is", () => {
     const anchors = anchorsAt(Array.from({ length: 20 }, (_, k) => -7000 + (k % 3) * 100));
     expect(dubStepsEarned(anchors, dubOf(lines, () => 7000), lines)).toBe(anchors);

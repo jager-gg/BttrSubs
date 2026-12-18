@@ -336,6 +336,18 @@ describe("season packs that hold another episode", () => {
     // An English subtitle: two false readings early, then timing drifting from -0.1 to 1 s.
     expect(landsOnTiming([win(379e3, 11055), win(809e3, -4130), win(1264e3, -100), win(1719e3, 200), win(2148e3, 980)],
       [anchor(379e3, 40), anchor(809e3, -25), anchor(1264e3, -100), anchor(1719e3, 200), anchor(2148e3, 320)])).toBe(true);
+    // The same timing held to the fits that tie with a window's first one: it stands where those fits score as
+    // high, without the window whose fit on it scores less and without one that agrees with no other.
+    const { tiedTiming } = await import("../src/sync.js");
+    const tied = (from: number, first: number, other: number, score: number) => ({ from, measured: { offset: first, score: 1, alternatives: [{ offset: other, score }] } });
+    const level = [anchor(120e3, 10800), anchor(180e3, 10800), anchor(240e3, 10800), anchor(300e3, 10800)];
+    const windows = [tied(120e3, -16200, 10800, 1), tied(180e3, 7100, 10900, 1), tied(240e3, -18100, 11000, 1), tied(300e3, 7600, 10700, 1)];
+    expect(landsOnTiming(windows, level)).toBe(false);
+    expect(tiedTiming(windows, level)?.map((a) => a.from)).toEqual([120e3, 180e3, 240e3, 300e3]);
+    expect(tiedTiming(windows.map((w) => ({ ...w, measured: { ...w.measured, alternatives: [{ ...w.measured.alternatives[0], score: 0.95 }] } })), level)).toBeUndefined();
+    // A start at a level of its own: its one window that ties agrees with no other, and the one beside it fits less well.
+    const start = [tied(0, -19900, -20300, 1), tied(60e3, -16200, -20300, 0.93), ...windows];
+    expect(tiedTiming(start, [anchor(0, -20300), anchor(60e3, -20300), ...level])?.map((a) => a.from)).toEqual([120e3, 180e3, 240e3, 300e3]);
   });
 
   it("tells captions for this file from another episode's", async () => {

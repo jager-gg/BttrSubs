@@ -91,6 +91,8 @@ export interface Profile {
   dropSounds: boolean;
   /** Signs & songs with English Dub (see Settings.signs). */
   signs: boolean;
+  /** Songs sent in their own fonts (see Settings.songFonts). */
+  songFonts: boolean;
   /** Every track in the playing file's own subtitle style (see Settings.ownStyle). */
   ownStyle: boolean;
   /** Its styles, shows moved up before styles existed among them (styleRulesOf). */
@@ -172,6 +174,12 @@ export interface Settings {
    * dub's lines (signs.ts, signsjob.ts).
    */
   signs?: boolean;
+  /**
+   * With signs: a signs track's songs are sent in the fonts their release set them in, the fonts
+   * written into the script (songfonts.ts), for players that read fonts a subtitle carries. Unset:
+   * songs are laid out again in a font every player has (respace.ts).
+   */
+  songFonts?: boolean;
   /** Every track in the playing file's own subtitle style: the font, size and colours of its dialogue subtitles. */
   ownStyle?: boolean;
   /** Looks and heights for the subtitles, for everything, anime, series, films or one show (StyleRule). */
@@ -499,6 +507,7 @@ export function profileFromSettings(settings: Settings, token: string): Profile 
     keepAss: settings.keepAss === true,
     dropSounds: settings.dropSounds === true,
     signs: settings.signs === true,
+    songFonts: settings.signs === true && settings.songFonts === true,
     ownStyle: settings.ownStyle === true,
     styles: styleRulesOf(settings),
     prefix: `/${token}`
@@ -649,6 +658,7 @@ export interface LinkSummary {
   keepAss: boolean;
   dropSounds: boolean;
   signs: boolean;
+  songFonts: boolean;
   ownStyle: boolean;
   /** How many styles it has (styleRulesOf). */
   styles: number;
@@ -693,6 +703,7 @@ export function linkSummary(token: string): LinkSummary | undefined {
     keepAss: s.keepAss === true,
     dropSounds: s.dropSounds === true,
     signs: s.signs === true,
+    songFonts: s.songFonts === true,
     ownStyle: s.ownStyle === true,
     styles: styleRulesOf(s).length,
     edited: Boolean(edited)

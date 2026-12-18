@@ -280,6 +280,20 @@ describe("a timing by another subtitle's lines that holds for part of the file o
     const sparse = [...own.filter((t) => t < 30 * 60_000), 35 * 60_000 + 700, 39 * 60_000 + 700];
     expect(sync.keptLinesMissed(sparse, kept)).toBeUndefined();
   });
+
+  it("counts the parts judged and the ones at chance: a stretch timed wrong is one or two, another episode's most of them", () => {
+    expect(sync.partsOnLines(own, kept)).toMatchObject({ judged: 8, missed: [] });
+    // One stretch of five minutes, 11 s off.
+    const stretch = sync.partsOnLines(own.map((t) => (t >= 20 * 60_000 && t < 25 * 60_000 ? t - 11_000 : t)), kept);
+    expect(stretch.judged).toBe(8);
+    expect(stretch.missed.length).toBeGreaterThanOrEqual(1);
+    expect(stretch.missed.length).toBeLessThan(4);
+    // Another episode: its opening and ending meet (the first and last three minutes), nothing between does.
+    const other = seeded(9);
+    const sibling = own.map((t) => (t < 3 * 60_000 || t > 37 * 60_000 ? t : t + 3000 + Math.round(other() * 5000)));
+    const far = sync.partsOnLines(sibling, kept);
+    expect(far.missed.length * 2).toBeGreaterThanOrEqual(far.judged);
+  });
 });
 
 describe("a subtitle on the voices that fits nothing in a track off them", () => {

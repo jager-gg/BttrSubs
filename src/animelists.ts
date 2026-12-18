@@ -257,6 +257,22 @@ export async function animeEpisode(imdbId: string, season: number, episode: numb
   return lists ? placeEpisode(lists, imdbId, season, episode) : undefined;
 }
 
+/**
+ * The AniDB entry an episode belongs to: a Kitsu request's own entry ("kitsu:100:5"), else the one the
+ * lists place its IMDb season and episode in. Undefined before the lists are in, or for an episode
+ * they don't place.
+ */
+export async function entryOfEpisode(request: { id: string; imdbId?: string; season?: number; episode?: number }): Promise<number | undefined> {
+  const lists = await animeLists();
+  if (!lists) return undefined;
+  const kitsu = /^kitsu:(\d+)(?::|$)/.exec(request.id)?.[1];
+  if (kitsu) {
+    for (const [anidbId, kitsuId] of lists.kitsuOfAnidb) if (kitsuId === Number(kitsu)) return anidbId;
+    return undefined;
+  }
+  return request.imdbId && request.season !== undefined && request.episode ? placeEpisode(lists, request.imdbId, request.season, request.episode)?.anidbId : undefined;
+}
+
 /** The other ids a Kitsu entry's show is known by ("mal:1000"), once the lists are in; none before, or for an entry they don't hold. */
 export async function showIdsOfKitsu(kitsuId: number): Promise<string[]> {
   return (await animeLists())?.showIdsOfKitsu.get(kitsuId) ?? [];

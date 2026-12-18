@@ -110,6 +110,7 @@ export function setupState(current: Settings | undefined, instanceGone = false) 
           keepAss: current.keepAss === true,
           dropSounds: current.dropSounds === true,
           signs: current.signs === true,
+          songFonts: current.songFonts === true,
           ownStyle: current.ownStyle === true,
           hearingImpaired: current.hearingImpaired ?? "include",
           perLanguage: perLanguageOf(current),

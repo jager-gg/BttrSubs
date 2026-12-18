@@ -414,6 +414,57 @@ describe("a slow source", () => {
       await sources.return(undefined);
     });
 
+    it("tries a release filed under another entry of the show after the ones filed under the episode's or under none", async () => {
+      const { animeToshoSigns } = await import("../src/animetosho.js");
+      const asked: string[] = [];
+      // Another entry's batch under the show's name and a first season, and the dual-audio one from a disc: by name alone it is first.
+      const sequel = rel(8651, "[Group] Entry Show (Season 1) [BD 1080p][Dual Audio]", [track(691, "Signs & Songs", { forced: true }), track(692, "Dialogue")]);
+      const own = rel(8652, "[Other] Entry Show - S01 [DVD 576p]", [track(695, "Signs & Songs", { forced: true }), track(696, "Dialogue")]);
+      const untagged = rel(8653, "[Third] Entry Show - S01 [WEB 1080p]", [track(698, "Signs & Songs", { forced: true }), track(699, "Dialogue")]);
+      const rows = [
+        { id: sequel.id, title: sequel.title, status: "complete", num_files: 12, anidb_aid: 902 },
+        { id: own.id, title: own.title, status: "complete", num_files: 12, anidb_aid: 901 },
+        { id: untagged.id, title: untagged.title, status: "complete", num_files: 12 }
+      ];
+      sites((url) => {
+        if (url.hostname !== "feed.animetosho.net") return undefined;
+        if (url.pathname === "/api") return new Response("<rss><channel></channel></rss>");
+        const id = Number(url.searchParams.get("id"));
+        if (url.searchParams.get("show") === "torrent") return (asked.push(`release ${id}`), json([sequel, own, untagged].find((r) => r.id === id)));
+        return json((url.searchParams.get("q") ?? "").includes("Dual Audio") ? rows : []);
+      });
+      const request = { type: "series" as const, id: "tt0000865:1:5", imdbId: "tt0000865", season: 1, episode: 5 };
+      const tried = async (entry?: number) => {
+        asked.length = 0;
+        const all: string[] = [];
+        for await (const s of animeToshoSigns(request, "Entry Show", undefined, { filename: "[Mine] Entry Show 05 (BD 1080p).mkv", entry })) all.push(s.signs);
+        return all;
+      };
+      // The episode's entry known: its own release and the untagged one before the sequel's.
+      expect((await tried(901)).at(-1)).toBe("at000f8691");
+      expect(asked.indexOf("release 8651")).toBe(2);
+      // The entry not known: the order by name, as ever.
+      expect((await tried())[0]).toBe("at000f8691");
+    });
+
+    it("holds back a release whose search row names no entry once its own answer says another one's", async () => {
+      const { animeToshoSigns } = await import("../src/animetosho.js");
+      // The other entry's episode, listed by the search by ids (which names no entry) and with a dub: the early one by its row.
+      const sequel = { ...rel(8661, "[Group] Record Show - 05 [WEB 1080p][Dual-Audio]", [track(701, "Signs & Songs", { forced: true }), track(702, "Dialogue")]), anidb_aid: 912 };
+      const own = { ...rel(8662, "[Other] Record Show - 05 [DVD 576p]", [track(705, "Signs & Songs", { forced: true }), track(706, "Dialogue")]), anidb_aid: 911 };
+      sites((url) => {
+        if (url.hostname !== "feed.animetosho.net") return undefined;
+        if (url.pathname === "/api") return new Response(`<rss><channel><item><title>${sequel.title}</title><guid>https://animetosho.net/view/${sequel.id}</guid><torznab:attr name="files" value="1"/></item></channel></rss>`);
+        const id = Number(url.searchParams.get("id"));
+        if (url.searchParams.get("show") === "torrent") return json([sequel, own].find((r) => r.id === id));
+        return json((url.searchParams.get("q") ?? "").includes("Dual Audio") ? [{ id: own.id, title: own.title, status: "complete", num_files: 1, anidb_aid: 911 }] : []);
+      });
+      const request = { type: "series" as const, id: "tt0000866:1:5", imdbId: "tt0000866", season: 1, episode: 5 };
+      const all: string[] = [];
+      for await (const s of animeToshoSigns(request, "Record Show", undefined, { filename: "[Mine] Record Show 05 (BD 1080p).mkv", entry: 911 })) all.push(s.signs);
+      expect(all).toEqual(["at000f8705", "at000f8701"]);
+    });
+
     it("gives a signs track found in a later release before a full track found first", async () => {
       const { animeToshoSigns } = await import("../src/animetosho.js");
       const read: number[] = [];
@@ -1258,7 +1309,7 @@ describe("signs & songs and the file's own style", () => {
     await mkdir(path.join(process.cwd(), CACHE, "signs"), { recursive: true });
     await writeFile(
       path.join(process.cwd(), CACHE, "signs", `${cacheKey({ kind: "signs", videoId: "tt0000861:1:5", filename: "Show.S01E05.Labelled.mkv" })}.json`),
-      JSON.stringify({ found: true, at: Date.now(), release: "[Group] Show - 05", signsName: "Signs & Songs", signs: "at1", partner: "at2", events: 1, script: SIGNS, settled: true })
+      JSON.stringify({ found: true, at: Date.now(), release: "[Group] Show - 05", signsName: "Signs & Songs", signs: "at1", partner: "at2", events: 1, script: SIGNS, settled: true, timed: 2 })
     );
     const after = await list(settings, "tt0000861:1:5", playing("Show.S01E05.Labelled.mkv"));
     expect(labelOf(after, "ss9861")).toContain("Dub · ");
@@ -1300,7 +1351,7 @@ describe("signs & songs and the file's own style", () => {
     const file = "Show.S01E05.Merged.mkv/123456";
     const video = "tt0000853:1:5";
     await mkdir(path.join(process.cwd(), CACHE, "signs"), { recursive: true });
-    await writeFile(path.join(process.cwd(), CACHE, "signs", `${cacheKey({ kind: "signs", videoId: video, filename: file })}.json`), JSON.stringify({ found: true, at: Date.now(), release: "[Group] Show - 05", signsName: "Signs & Songs", events: 1, script: SIGNS }));
+    await writeFile(path.join(process.cwd(), CACHE, "signs", `${cacheKey({ kind: "signs", videoId: video, filename: file })}.json`), JSON.stringify({ found: true, at: Date.now(), release: "[Group] Show - 05", signsName: "Signs & Songs", events: 1, script: SIGNS, timed: 2 }));
     const token = seal({ subsource: "sk_signs_download_053", languages: ["English"], allowMachine: false, hearingImpaired: "include", signs: true });
     const query = new URLSearchParams({ season: "1", episode: "5", vid: video, type: "series", file, signs: "1" });
     const res = await realFetch(`${base}/${token}/download/ss9855/subtitle.ass?${query}`);
@@ -1418,6 +1469,68 @@ describe("signs & songs and the file's own style", () => {
       log.mockRestore();
     }
   }, 20000);
+
+  it("tries the release that gave an earlier episode its signs before searching for the next one's", async () => {
+    const { startSigns, readySigns } = await import("../src/signsjob.js");
+    const t = (ms: number) => `${Math.floor(ms / 3600000)}:${String(Math.floor(ms / 60000) % 60).padStart(2, "0")}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}.${String(Math.floor(ms / 10) % 100).padStart(2, "0")}`;
+    const script = (lines: Cue[], signs: string[]) =>
+      [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        "PlayResX: 1920",
+        "PlayResY: 1080",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        "Style: Default,Arial,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,20,20,40,1",
+        "Style: Sign,Gandhi Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,8,20,20,40,1",
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        ...lines.map((c, i) => `Dialogue: 0,${t(c.start)},${t(c.end)},Default,,0,0,0,,#${i + 1}`),
+        ...signs.map((text, i) => `Dialogue: 0,${t(60000 * (i + 2))},${t(60000 * (i + 2) + 3000)},Sign,,0,0,0,,{\\pos(960,120)}${text}`),
+        ""
+      ].join("\n");
+    const lines = dialogue(87);
+    const theirs = lines.map((c) => ({ start: c.start - 2000, end: c.end - 2000 }));
+    const stored = path.join(process.cwd(), CACHE, "subtitles");
+    await mkdir(stored, { recursive: true });
+    await writeFile(path.join(stored, "at000f8711-1-5.ass"), script([], ["FIFTH SIGN"]));
+    await writeFile(path.join(stored, "at000f8712-1-5.ass"), script(theirs, []));
+    await writeFile(path.join(stored, "at000f8721-1-6.ass"), script([], ["SIXTH SIGN"]));
+    await writeFile(path.join(stored, "at000f8722-1-6.ass"), script(theirs, []));
+    const track = (n: number, name: string, extra: Record<string, unknown> = {}) => ({ type: "subtitle", url: `https://storage.animetosho.net/attachments/000f8/${n}.xz`, info: { name, language_code: "eng", format: "ASS", ...extra } });
+    const batch = {
+      id: 8691,
+      title: "[Delta] Batch Show [1080p]",
+      status: "complete",
+      files: [5, 6].map((ep) => ({ filename: `[Delta] Batch Show - 0${ep} [1080p].mkv`, info: { mediainfo: "" }, attachments: [track(ep === 5 ? 711 : 721, "Signs & Songs", { forced: true }), track(ep === 5 ? 712 : 722, "Dialogue")] }))
+    };
+    // The search finds the release for the first episode played, and nothing for the next.
+    let searched = true;
+    let read = 0;
+    sites((url) => {
+      if (url.hostname !== "feed.animetosho.net") return undefined;
+      if (url.pathname === "/api") return new Response(`<rss><channel>${searched ? `<item><title>${batch.title}</title><guid>https://animetosho.net/view/${batch.id}</guid><torznab:attr name="files" value="2"/></item>` : ""}</channel></rss>`);
+      if (url.searchParams.get("show") === "torrent") return read++, json(batch);
+      return json([]);
+    });
+    const ask = (episode: number, file: string) => startSigns({ request: { type: "series", id: `tt0000873:1:${episode}`, imdbId: "tt0000873", season: 1, episode }, show: "Batch Show", aiostreamsUrl: AIO, videoId: `tt0000873:1:${episode}`, type: "series", filename: file });
+    await fileWithTrack("Batch.Show.05.mkv", lines);
+    ask(5, "Batch.Show.05.mkv");
+    expect(await readySigns("tt0000873:1:5", "Batch.Show.05.mkv", 15000)).toMatchObject({ release: batch.title, signsName: "Signs & Songs", settled: true });
+    await later(300, () => undefined);
+    searched = false;
+    const readBefore = read;
+    await fileWithTrack("Batch.Show.06.mkv", lines);
+    ask(6, "Batch.Show.06.mkv");
+    const next = await readySigns("tt0000873:1:6", "Batch.Show.06.mkv", 15000);
+    expect(next).toMatchObject({ release: batch.title, signsName: "Signs & Songs", settled: true });
+    const kept = JSON.parse(await readFile(path.join(process.cwd(), CACHE, "signs", `${cacheKey({ kind: "signs", videoId: "tt0000873:1:6", filename: "Batch.Show.06.mkv" })}.json`), "utf8"));
+    expect(kept.script).toContain("SIXTH SIGN");
+    // The release's files are kept from the first read: nothing is asked of the site again.
+    expect(read).toBe(readBefore);
+  }, 30000);
 
   it("sends English Dub with signs a signs track may still replace, and isn't kept then", async () => {
     const dubText = ["1", "00:00:01,000 --> 00:00:02,000", "Here we are.", ""].join("\n");
@@ -2567,7 +2680,8 @@ describe("a first play's list", () => {
     ]).flat();
     const file = release({ codec: "S_HDMV/PGS", language: "dut", name: "Dutch", lines, encoding: { algo: 3, pack: (data) => (data.toString() === "clear" ? clears : shows) } });
     readRowsWith(async (_script, read) => read.map(() => ({ text: "Een regel", sure: 0.99 })));
-    const serving = (filename: string, address: string, subtitle: Cue[]) =>
+    // Each part is a show of its own: a source's search and lists are kept by the show, and a subtitle's file by its id.
+    const serving = (filename: string, address: string, subtitle: Cue[], part: number) =>
       sites((url, init) => {
         if (url.hostname === "aiostreams.example.com") return json({ streams: [{ url: address, behaviorHints: { filename } }] });
         if (url.hostname === "files.example") {
@@ -2578,15 +2692,17 @@ describe("a first play's list", () => {
           Object.defineProperty(response, "url", { value: url.href });
           return response;
         }
-        return subsource(url, { dutch: [sub(9931, "Show S01E05 1080p WEB", { downloads: 100, language: "dutch" })] }, { "9931": srt(subtitle) }, 123);
+        return subsource(url, { dutch: [sub(9930 + part, "Show S01E05 1080p WEB", { downloads: 100, language: "dutch" })] }, { [9930 + part]: srt(subtitle) }, 122 + part);
       });
     const settings: Settings = { subsource: "sk_file_read_key_023", aiostreams: AIO, languages: ["Dutch"], allowMachine: false, hearingImpaired: "include", keepEmbedded: true, readPictures: true };
-    const asked = (filename: string) => pictureNote({ filename, imdbId: "tt0000723", language: "dutch" });
+    const show = (part: number) => `tt000072${2 + part}`;
+    const asked = (filename: string, part = 1) => pictureNote({ filename, imdbId: show(part), language: "dutch" });
+    for (const part of [2, 3]) await rm(path.join(picturesFolder(), show(part)), { recursive: true, force: true });
     try {
       // The file has Dutch as pictures and English as text; the source's Dutch subtitle is another episode's lines.
       const unsynced = "Show.S01E05.Misfit.mkv";
       await fileWithTrack(unsynced, dialogue(81), { audioLang: "eng", subtitleLangs: ["eng", "dut"], textLangs: ["eng"] });
-      serving(unsynced, "https://files.example/misfit.mkv", dialogue(981));
+      serving(unsynced, "https://files.example/misfit.mkv", dialogue(981), 1);
       const first = await list(settings, "tt0000723:1:5", playing(unsynced));
       expect(first.subtitles.map((t) => t.label)).toEqual(["Not synced · BttrSubs"]);
       // The read runs behind the list, and behind every other test file's work when the whole suite runs.
@@ -2595,18 +2711,23 @@ describe("a first play's list", () => {
       // The same file's kind with a subtitle that syncs: nothing is read.
       const synced = "Show.S01E05.Fits.mkv";
       await fileWithTrack(synced, dialogue(82), { audioLang: "eng", subtitleLangs: ["eng", "dut"], textLangs: ["eng"] });
-      serving(synced, "https://files.example/fits.mkv", dialogue(82));
-      const fits = await list({ ...settings, subsource: "sk_file_read_key_024" }, "tt0000723:1:5", playing(synced));
-      expect(fits.subtitles.map((t) => t.label)).not.toEqual(["Not synced · BttrSubs"]);
+      serving(synced, "https://files.example/fits.mkv", dialogue(82), 2);
+      // Asked until its sync has ended: a list that goes out before that says neither.
+      let fits = await list({ ...settings, subsource: "sk_file_read_key_024" }, `${show(2)}:1:5`, playing(synced));
+      for (let i = 0; i < 400 && fits.subtitles.some((t) => t.label.startsWith("Auto sync")); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        fits = await list({ ...settings, subsource: "sk_file_read_key_024" }, `${show(2)}:1:5`, playing(synced));
+      }
+      expect(fits.subtitles.map((t) => t.label)).toEqual(["Synced · BttrSubs"]);
       await new Promise((resolve) => setTimeout(resolve, 400));
-      expect(await asked(synced)).toBeUndefined();
+      expect(await asked(synced, 2)).toBeUndefined();
       // A language the file has as text is never read off pictures, synced or not.
       const text = "Show.S01E05.Text.mkv";
       await fileWithTrack(text, dialogue(83), { audioLang: "eng", subtitleLangs: ["eng", "dut"], textLangs: ["eng", "dut"] });
-      serving(text, "https://files.example/text.mkv", dialogue(983));
-      await list({ ...settings, subsource: "sk_file_read_key_025" }, "tt0000723:1:5", playing(text));
+      serving(text, "https://files.example/text.mkv", dialogue(983), 3);
+      await list({ ...settings, subsource: "sk_file_read_key_025" }, `${show(3)}:1:5`, playing(text));
       await new Promise((resolve) => setTimeout(resolve, 400));
-      expect(await asked(text)).toBeUndefined();
+      expect(await asked(text, 3)).toBeUndefined();
     } finally {
       readRowsWith();
       await (await import("../src/sync.js")).settled();

@@ -48,7 +48,7 @@ import { noteViewer, viewerAddress } from "./viewers.js";
 import { appPlaying } from "./aiostreamsJellyfin.js";
 import { jellyfinToken } from "./aiostreamsAccount.js";
 import { TRACK_CHECK } from "./trackcheck.js";
-import { animeEpisodeId, animeShowIds, trackCheckUnderWay, fileFoundIn, readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
+import { NEAR_MS, animeEpisodeId, animeShowIds, trackCheckUnderWay, hearingUnderWay, hearingEnded, voicedLinesAt, fileFoundIn, readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
 import { type ActivityDetail, amendActivity, sourceGaveNoAnswer, listedRelease, clearActivity, clearErrors, clearLinkActivity, clearLinkErrors, undoClearActivity, undoClearErrors, undoClearLinkActivity, undoClearLinkErrors, count, downloadsToday, noteActivity, noteError, noteLinkKeys, noteLinkLabel, requestContext, scrub, setLinkLabel, statsView } from "./stats.js";
 import { serveUi, SOURCE_ICONS, webManifest } from "./ui.js";
 import { diagnosticsText } from "./diagnostics.js";
@@ -364,7 +364,6 @@ function param(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? "";
 }
 
-/** A sync's timing in a few words, for the download log: the method, the median shift, and the move onto the voices. */
 /**
  * Anime Tosho's dub captions for an episode, best first: what its look-up keeps (a list's own look-up
  * goes on after the list, so a download a little later finds it kept), else a look-up within `waitMs`.
@@ -434,7 +433,11 @@ const STRETCH_APART_MS = 1000;
 /** Stretches named in the timing's text at most; the rest are counted. */
 const STRETCHES_NAMED = 4;
 
-function describeTiming(synced: SyncResult): string {
+/**
+ * A sync's timing in a few words, for the download log and the activity's detail: the method, its
+ * shift (each stretch's, or both ends of one whose shifts differ), and the move onto the voices.
+ */
+export function describeTiming(synced: SyncResult): string {
   if (synced.noFit) return "another file's";
   if (synced.anchors.length === 0) return "no timing found";
   if (synced.asCame) return "as it came: on the voices, where the file's own track isn't";
@@ -449,7 +452,12 @@ function describeTiming(synced: SyncResult): string {
     const named = stretches.slice(0, STRETCHES_NAMED).map(seconds).join(", then ");
     return `${method === "shift" ? "" : `${method}, `}${stretches.length} stretches: ${named}${stretches.length > STRETCHES_NAMED ? ", ..." : ""}${voices}`;
   }
-  return `${method} ${offsets[offsets.length >> 1] >= 0 ? "+" : ""}${offsets[offsets.length >> 1]} ms${voices}`;
+  // One stretch whose shifts still differ by more than a line may sit from the file's own (NEAR_MS):
+  // the middle one would read as the shift of the whole file, so both ends are given.
+  const signed = (ms: number) => `${ms >= 0 ? "+" : ""}${ms}`;
+  const [least, most] = [offsets[0], offsets[offsets.length - 1]];
+  if (!synced.byLines && most - least > NEAR_MS) return `${method} ${signed(least)} to ${signed(most)} ms${voices}`;
+  return `${method} ${signed(offsets[offsets.length >> 1])} ms${voices}`;
 }
 
 /** For the activity detail: what a sync was measured against, the lines it moved, and how far its shifts spread. */
@@ -902,7 +910,7 @@ function addonRoutes(): express.Router {
         ? animeToshoSubtitles(request, meta?.name ?? map?.show, map, { found, tvdbId: meta?.tvdbId, opening: toshoOpening, listWaitMs: Math.max(0, deadline + grace() - Date.now()), ahead: Boolean(aheadOf) })
         : Promise.resolve([]);
       if (signsThrough && request.filename) {
-        startSigns({ request, show: meta?.name ?? map?.show, map, tvdbId: meta?.tvdbId, aiostreamsUrl: signsThrough, videoId: request.id, type: request.type, filename: (playingRef as string), ahead: Boolean(aheadOf), tsukihime: signsFromTsukihime });
+        startSigns({ request, show: meta?.name ?? map?.show, map, tvdbId: meta?.tvdbId, aiostreamsUrl: signsThrough, videoId: request.id, type: request.type, filename: (playingRef as string), ahead: Boolean(aheadOf), tsukihime: signsFromTsukihime, fonts: profile?.songFonts === true });
       }
       if (!toshoCaptions) return [];
       const all = await dubJob;
@@ -1944,7 +1952,16 @@ function addonRoutes(): express.Router {
       // A search for a subtitle sitting closer on the file than the listed one (closer.ts) may have
       // ended since the list went out, or end now: what it found is the one sent.
       if (fileName && lang0 && asked("vid")) {
-        const closer = await closerThan(profile.prefix, asked("vid"), lang0, fileName, ref, Math.min(CLOSER_WAIT_MS, deadline - Date.now() - CLOSER_LEAVE_MS));
+        // How closely a subtitle sits is measured on the file's track. While the file's audio is
+        // heard, which may show that track to be off its voices, a closer one waits for the hearing
+        // as a download waits for a check of the track (TRACK_CHECK.downloadWaitMs), and one measured
+        // on a track shown to be off them is dropped.
+        const measuredAnew = () => voicedLinesAt(fileName);
+        let closer = await closerThan(profile.prefix, asked("vid"), lang0, fileName, ref, Math.min(CLOSER_WAIT_MS, deadline - Date.now() - CLOSER_LEAVE_MS), measuredAnew);
+        if (closer && closer.ref !== ref && hearingUnderWay(fileName)) {
+          const ended = await hearingEnded(fileName, Math.min(TRACK_CHECK.downloadWaitMs, deadline - Date.now() - CLOSER_LEAVE_MS));
+          if (ended) closer = await closerThan(profile.prefix, asked("vid"), lang0, fileName, ref, 0, measuredAnew);
+        }
         if (closer && closer.ref !== ref) {
           console.log(`download ${ref}: ${closer.ref} sits closer on the file (${Math.round(closer.near * 100)}% of its lines); it is the one sent`);
           count("downloads.closer");
@@ -2283,13 +2300,23 @@ function addonRoutes(): express.Router {
         // The dub's own lines go first: they wait at most STYLE_WAIT_MS for signs or a style still on their way.
         const left = Math.min(STYLE_WAIT_MS, Math.max(0, deadline - Date.now()));
         const [signs, own] = await Promise.all([
-          wantsSigns ? readySigns(vid, file, left) : Promise.resolve(undefined),
+          wantsSigns ? readySigns(vid, file, left, profile.songFonts) : Promise.resolve(undefined),
           wantsOwn && profile.aiostreamsUrl ? fileOwnStyle(profile.aiostreamsUrl, vid, type, file, left) : Promise.resolve(undefined)
         ]);
-        if (signs === "pending" || (signs && !signs.settled)) final = false;
-        const found = signs && signs !== "pending" ? signs : undefined;
+        // Signs whose fonts are still being read go out as ever, and aren't kept either.
+        if (signs === "pending" || (signs && (!signs.settled || signs.fontsPending))) final = false;
+        let found = signs && signs !== "pending" ? signs : undefined;
         if (found || own) {
-          merged = mergeWithSigns({ dub: text, ext, signs: found?.script, own: (found && uploadStyle) || own, look: look ? lookOf(look) : undefined, raise: raised, maxBytes: MAX_MERGED_BYTES });
+          const merge = () => mergeWithSigns({ dub: text, ext, signs: found?.script, own: (found && uploadStyle) || own, look: look ? lookOf(look) : undefined, raise: raised, maxBytes: MAX_MERGED_BYTES });
+          merged = merge();
+          // Fonts that make the script heavier than a download may be: sent as ever, its songs laid out for players' own fonts.
+          if (found?.fonts && Buffer.byteLength(merged.text) > MAX_MERGED_BYTES) {
+            const plain = await readySigns(vid, file, 0);
+            if (plain && plain !== "pending") {
+              found = plain;
+              merged = merge();
+            }
+          }
           if (merged.dropped.heavy || merged.dropped.plained) {
             count("downloads.signsTooHeavy");
             console.log(`download ${ref}: the signs are too heavy to send whole: ${merged.dropped.plained ?? 0} of the songs' events made plain lyric lines, ${merged.dropped.heavy ?? 0} events left out, by style, the songs first`);

@@ -18,6 +18,9 @@
  * which an addon someone added to their AIOStreams can fill with anything, so an address on this
  * server's own networks is never read.
  */
+import http from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
 import { config } from "./config.js";
 import { leadsPublic, publicHttpsUrl } from "./net.js";
 import { count, countedToday } from "./stats.js";
@@ -111,8 +114,57 @@ export async function checkReadable(url: string): Promise<void> {
 /** Redirects followed from one read of the file, each checked like the first address. */
 const MAX_READ_REDIRECTS = 5;
 
+/** Connections to a file's host are kept for the reads that follow, as fetch() keeps them. */
+const AGENTS = { http: new http.Agent({ keepAlive: true }), https: new https.Agent({ keepAlive: true }) };
+/** Statuses that come without a body. */
+const NO_BODY = new Set([204, 205, 304]);
+/** The fetch() this process starts with: one put in its place is asked instead of the request below. */
+const builtInFetch = globalThis.fetch;
+
 /**
- * fetch() of the playing file. Every address asked, the redirects a host answers with included, must
+ * One GET of a file's address over Node's http client, answered as fetch() answers: no redirect is
+ * followed, and the body arrives as it is read. A file's host may end each response by closing its
+ * connection while the body is read at a decoder's pace; fetch()'s client fails a check of its own
+ * then, outside any request, and this client doesn't.
+ */
+function request(url: string, init: RequestInit): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    const at = new URL(url);
+    const signal = init.signal ?? undefined;
+    if (signal?.aborted) return reject(signal.reason);
+    const secure = at.protocol === "https:";
+    const req = (secure ? https : http).request(at, {
+      method: "GET",
+      agent: secure ? AGENTS.https : AGENTS.http,
+      headers: { accept: "*/*", "user-agent": "node", "accept-encoding": "identity", ...(init.headers as Record<string, string> | undefined) }
+    });
+    let answer: http.IncomingMessage | undefined;
+    const stop = () => {
+      answer?.destroy(signal?.reason);
+      req.destroy(signal?.reason);
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+    const settle = () => signal?.removeEventListener("abort", stop);
+    req.on("error", (error) => {
+      if (answer) return;
+      settle();
+      reject(signal?.aborted ? signal.reason : new TypeError("fetch failed", { cause: error }));
+    });
+    req.once("response", (res) => {
+      answer = res;
+      res.once("close", settle);
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(res.headers)) for (const one of Array.isArray(value) ? value : value === undefined ? [] : [value]) headers.append(name, one);
+      const status = res.statusCode ?? 0;
+      if (NO_BODY.has(status)) res.on("error", () => undefined).resume();
+      resolve(new Response(NO_BODY.has(status) ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), { status, statusText: res.statusMessage ?? "", headers }));
+    });
+    req.end();
+  });
+}
+
+/**
+ * A read of the playing file, answered as fetch() answers. Every address asked, the redirects a host answers with included, must
  * be one that may be read (checkReadable). A refused connection is noted against the URL's host
  * (noteRefusal) and the error passed on as it came. With `redirect: "manual"` the caller follows the
  * redirects itself, one fetchFile a hop.
@@ -123,7 +175,7 @@ export async function fetchFile(url: string, init: RequestInit): Promise<Respons
     await checkReadable(at);
     let response: Response;
     try {
-      response = await fetch(at, { ...init, redirect: "manual" });
+      response = await (globalThis.fetch === builtInFetch ? request(at, init) : fetch(at, { ...init, redirect: "manual" }));
     } catch (error) {
       if (connectionRefused(error)) noteRefusal(at, "connection");
       throw error;

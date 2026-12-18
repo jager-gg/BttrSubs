@@ -211,6 +211,34 @@ describe("the dub's captions from the dub's own releases", () => {
 describe("an episode's signs from its releases' own tracks", () => {
   const request = { type: "series", id: "tt9000201:2:7", imdbId: "tt9000201", season: 2, episode: 7 } as never;
 
+  it("marks a release found by the show's name that is filed under another entry, and gives it after the rest", async () => {
+    placed = { anidbId: 25322, episode: 7, run: false };
+    const asked = service({
+      "/animes/anidb/25322": { id: 6752 },
+      // Nothing is listed under the episode: its releases are searched by the show's name.
+      "/animes/6752/episodes/7": { results: [] },
+      "/search/torrents": {
+        results: [
+          { id: 971, name: "[Later] Entry Show Later Story S02E07 [BD 1080p] [Dual Audio]", audiolangs: ["ja", "en"], sublangs: ["en"], anime: { id: 6999 } },
+          { id: 972, name: "[Own] Entry Show S02E07 [WEB 1080p]", audiolangs: ["ja"], sublangs: ["en"], anime: { id: 6752 } },
+          { id: 973, name: "[Plain] Entry Show S02E07 [WEB 720p]", audiolangs: ["ja"], sublangs: ["en"] }
+        ]
+      },
+      "/torrents/971": { files: [{ id: 1, filename: "[Later] Entry Show Later Story S02E07.mkv", attachments: [track(9711, "en", "Signs & Songs"), track(9712, "en", "English")] }] },
+      "/torrents/972": { files: [{ id: 2, filename: "[Own] Entry Show S02E07.mkv", attachments: [track(9721, "en", "Signs & Songs"), track(9722, "en", "English")] }] },
+      "/torrents/973": { files: [{ id: 3, filename: "[Plain] Entry Show S02E07.mkv", attachments: [track(9731, "en", "Signs & Songs"), track(9732, "en", "English")] }] }
+    });
+    const found = [];
+    for await (const given of source.tsukihimeSigns({ type: "series", id: "tt9000202:2:7", imdbId: "tt9000202", season: 2, episode: 7 } as never, "Entry Show", "Entry.Show.S02E07.BluRay.1080p-TEAM.mkv")) found.push(given);
+    // By its name alone the other entry's is first: a disc's, with a dub.
+    expect(found.map((s) => [s.signs, Boolean(s.elsewhere)])).toEqual([
+      ["th9721", false],
+      ["th9731", false],
+      ["th9711", true]
+    ]);
+    expect(asked.filter((p) => p.startsWith("/torrents/")).at(-1)).toBe("/torrents/971");
+  });
+
   it("gives each release's signs track with the dialogue track that times it, a disc's release first for a disc's file, and a full track once two releases gave no signs track", async () => {
     placed = { anidbId: 25321, episode: 7, run: false };
     const asked = service({
@@ -240,6 +268,53 @@ describe("an episode's signs from its releases' own tracks", () => {
       ["th9611", "th9611", true, "English"]
     ]);
     expect(found[0].release).toBe("[Disc] Show - 07 [BD 1080p] [Dual Audio]");
+  });
+
+  it("looks through the season's releases of many files when none of the episode's own has a signs track, and not when one has", async () => {
+    placed = { anidbId: 25323, episode: 7, run: false };
+    const asked = service({
+      "/animes/anidb/25323": { id: 6753 },
+      "/animes/6753/episodes/7": { results: [{ id: 981, name: "[Web] Season Show - 07 [WEB 1080p]", audiolangs: ["ja"], sublangs: ["en"] }] },
+      "/search/torrents?q=Season%20Show%20Dual%20Audio%20S02": {
+        results: [
+          // One episode's release, another episode's, one with no English track, and one filed under another entry: the last goes after the season's own.
+          { id: 982, name: "[One] Season Show S02E07 [Dual Audio]", filecount: 1, audiolangs: ["ja", "en"], sublangs: ["en"] },
+          { id: 983, name: "[Other] Season Show S02E09-E12 [Dual Audio]", filecount: 4, audiolangs: ["ja", "en"], sublangs: ["en"] },
+          { id: 984, name: "[Raw] Season Show - S02 [Dual Audio]", filecount: 12, audiolangs: ["ja", "en"], sublangs: [] },
+          { id: 985, name: "[Later] Season Show Later Story - S02 [Dual Audio]", filecount: 12, audiolangs: ["ja", "en"], sublangs: ["en"], anime: { id: 6999 } },
+          { id: 986, name: "[Whole] Season Show - S02 [DVD][Dual Audio]", filecount: 12, audiolangs: ["ja", "en"], sublangs: ["en"], anime: { id: 6753 } }
+        ]
+      },
+      "/torrents/981": { files: [{ id: 1, filename: "[Web] Season Show - 07 [WEB 1080p].mkv", attachments: [track(9811, "en", "English")] }] },
+      "/torrents/985": { files: [{ id: 5, filename: "Season Show Later Story - S02E07.mkv", attachments: [track(9851, "en", "Signs"), track(9852, "en", "English")] }] },
+      "/torrents/986": {
+        files: [
+          { id: 6, filename: "Season Show - S02E06.mkv", attachments: [track(9861, "en", "Signs & Songs", { forced: 1 }), track(9862, "en", "Full Subtitles")] },
+          { id: 7, filename: "Season Show - S02E07.mkv", attachments: [font, track(9863, "en", "Signs & Songs", { forced: 1 }), track(9864, "en", "Full Subtitles")] }
+        ]
+      }
+    });
+    const found = [];
+    for await (const given of source.tsukihimeSigns({ type: "series", id: "tt9000203:2:7", imdbId: "tt9000203", season: 2, episode: 7 } as never, "Season Show", "Season.Show.S02E07.BluRay.1080p-TEAM.mkv")) found.push(given);
+    expect(found.map((s) => [s.signs, s.partner, s.full, Boolean(s.elsewhere)])).toEqual([
+      ["th9863", "th9864", false, false],
+      ["th9851", "th9852", false, true],
+      ["th9811", "th9811", true, false]
+    ]);
+    expect(found[0].pack).toEqual({ tsukihime: [{ id: 5, name: "font.ttf", tosho: false }] });
+    expect(asked.filter((p) => p.startsWith("/torrents/"))).toEqual(["/torrents/981", "/torrents/986", "/torrents/985"]);
+
+    // A signs track among the episode's own releases: the season's are not asked for.
+    placed = { anidbId: 25324, episode: 7, run: false };
+    const again = service({
+      "/animes/anidb/25324": { id: 6754 },
+      "/animes/6754/episodes/7": { results: [{ id: 991, name: "[Disc] Own Show - 07 [BD 1080p] [Dual Audio]", audiolangs: ["ja", "en"], sublangs: ["en"] }] },
+      "/torrents/991": { files: [{ id: 1, filename: "[Disc] Own Show - 07.mkv", attachments: [track(9911, "en", "Signs & Songs"), track(9912, "en", "English")] }] }
+    });
+    const own = [];
+    for await (const given of source.tsukihimeSigns({ type: "series", id: "tt9000204:2:7", imdbId: "tt9000204", season: 2, episode: 7 } as never, "Own Show", "Own.Show.S02E07.BluRay.1080p-TEAM.mkv")) own.push(given);
+    expect(own.map((s) => s.signs)).toEqual(["th9911"]);
+    expect(again.some((p) => p.startsWith("/search/"))).toBe(false);
   });
 });
 

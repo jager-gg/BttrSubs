@@ -113,3 +113,16 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
   if (body.length > maxBytes) throw new Error("response too large");
   return body;
 }
+
+/**
+ * Whether an error is the HTTP client's own check failing as a socket ends: Node's client (undici)
+ * asserts that its parser isn't paused when the other side closes, and it is paused whenever a
+ * response's reading was stopped part-way (a read cut at what was needed, a range a host answers
+ * past). It is thrown from the socket's event, where no caller can catch it, and the request it
+ * belongs to has ended either way.
+ */
+export function clientEndedPaused(error: unknown): boolean {
+  if (!(error instanceof Error) || (error as { code?: string }).code !== "ERR_ASSERTION") return false;
+  const stack = error.stack ?? "";
+  return /Parser\.finish/.test(stack) && /undici/.test(stack);
+}

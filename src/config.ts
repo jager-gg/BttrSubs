@@ -68,7 +68,9 @@ export const DEFAULTS = {
   maxPerLanguage: 3,
   animeTitlesDataset: true,
   logDays: 7,
-  logMaxMb: 50
+  logMaxMb: 50,
+  cacheDays: 14,
+  readingsDays: 60
 };
 
 /** The range each number is kept in: .env's is brought into it, the dashboard refuses one outside it. */
@@ -77,7 +79,9 @@ export const RANGES = {
   fileWaitMs: [1500, 10_000],
   maxPerLanguage: [1, 3],
   logDays: [0, 90],
-  logMaxMb: [1, 10_000]
+  logMaxMb: [1, 10_000],
+  cacheDays: [1, 365],
+  readingsDays: [1, 365]
 } as const;
 
 /** A number brought into a range; undefined stays undefined. */
@@ -119,6 +123,8 @@ export const fromEnv = {
   animeTitlesDataset: parseSwitch(env.ANIME_TITLES_DATASET),
   logDays: within(parseNumber(env.LOG_DAYS), RANGES.logDays, true),
   logMaxMb: within(parseNumber(env.LOG_MAX_MB), RANGES.logMaxMb),
+  cacheDays: within(parseNumber(env.CACHE_DAYS), RANGES.cacheDays, true),
+  readingsDays: within(parseNumber(env.READINGS_DAYS), RANGES.readingsDays, true),
   openSubtitlesApiKey: env.OPENSUBTITLES_API_KEY?.trim() || undefined
 };
 
@@ -193,6 +199,10 @@ export const config = {
   logDays: fromEnv.logDays ?? DEFAULTS.logDays,
   /** Most MB the log files take together; the oldest day goes first. */
   logMaxMb: fromEnv.logMaxMb ?? DEFAULTS.logMaxMb,
+  /** Days a cached file is kept without use: downloads, synced subtitles, search results, signs (cleanup.ts). */
+  cacheDays: fromEnv.cacheDays ?? DEFAULTS.cacheDays,
+  /** Days what was read from a playing file is kept without use (cleanup.ts). */
+  readingsDays: fromEnv.readingsDays ?? DEFAULTS.readingsDays,
   /** Whether the dashboard asks GitHub once a day for a newer release (updates.ts). On unless turned off. */
   updateCheck: fromEnv.updateCheck ?? DEFAULTS.updateCheck,
   /** Encrypts everyone's settings into their manifest URL. 32+ characters; changing it breaks every URL. */

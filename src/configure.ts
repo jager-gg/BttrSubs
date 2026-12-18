@@ -247,6 +247,7 @@ function draft(input: ConfigureInput, addons: Addon[], current?: Settings, style
     ...(input.keepAss === true ? { keepAss: true } : {}),
     ...(input.dropSounds === true ? { dropSounds: true } : {}),
     ...(input.signs === true ? { signs: true } : {}),
+    ...(input.signs === true && input.songFonts === true ? { songFonts: true } : {}),
     ...(input.ownStyle === true ? { ownStyle: true } : {}),
     ...(styles.length ? { styles } : {}),
     ...(label ? { label } : {})

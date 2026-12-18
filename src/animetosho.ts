@@ -15,6 +15,7 @@
  * tracks, only an hour (its tracks may come yet).
  */
 import xz from "xz-decompress";
+import type { FontsPack } from "./songfonts.js";
 import { cacheKey, readJsonCache, writeJsonCache } from "./cache.js";
 import { parseKitsuId } from "./ids.js";
 import { extractEpisodeMarkers, extractSeasonMarkers, filterAndRankDubtitles, namesOnlyAnotherSeason } from "./matching.js";
@@ -69,6 +70,8 @@ export interface Listed {
   num_files?: number;
   status?: string;
   timestamp?: number;
+  /** The show entry (AniDB's) it files the release under, where its search says. */
+  anidb_aid?: number;
 }
 
 /** A release's files, with their subtitle tracks, as kept. */
@@ -76,8 +79,10 @@ interface Release {
   id: number;
   title: string;
   timestamp?: number;
+  /** The show entry (AniDB's) it is filed under, as its own answer says: 0 when it names none. */
+  anidb?: number;
   /** `name` is the file's own name; `folder` the folders it is in within the release ("Season 2"), when any. */
-  files: Array<{ name: string; folder?: string; englishVoicesOnly: boolean; tracks: Track[] }>;
+  files: Array<{ name: string; folder?: string; englishVoicesOnly: boolean; tracks: Track[]; /** The file's id on Anime Tosho: its attachments' archive goes by it. */ id?: number }>;
 }
 
 /**
@@ -388,7 +393,7 @@ async function getJson<T>(url: string, tier: Tier): Promise<T> {
 /** One page of a search, as asked now. */
 async function askPage(q: string, page: number, tier: Tier): Promise<Listed[]> {
   const rows = await getJson<Listed[]>(`${ANIMETOSHO_FEED}?${new URLSearchParams({ q, ...(page > 1 ? { page: String(page) } : {}) })}`, tier);
-  return (Array.isArray(rows) ? rows : []).map((r) => ({ id: r.id, title: r.title, num_files: r.num_files, status: r.status, timestamp: r.timestamp }));
+  return (Array.isArray(rows) ? rows : []).map((r) => ({ id: r.id, title: r.title, num_files: r.num_files, status: r.status, timestamp: r.timestamp, ...(Number(r.anidb_aid) > 0 ? { anidb_aid: Number(r.anidb_aid) } : {}) }));
 }
 
 /**
@@ -396,7 +401,7 @@ async function askPage(q: string, page: number, tier: Tier): Promise<Listed[]> {
  * mirrored, which is left out until it is complete.
  */
 function episodeNameSearch(q: string, tier: Tier): Promise<Listed[]> {
-  const key = cacheKey({ kind: "animetosho-search", q, page: 1 });
+  const key = cacheKey({ kind: "animetosho-search", q, page: 1, rows: ROWS_KEPT });
   return shared(key, async () => {
     const cached = await readJsonCache<Listed[]>("results", key);
     if (cached) return cached;
@@ -406,12 +411,15 @@ function episodeNameSearch(q: string, tier: Tier): Promise<Listed[]> {
   });
 }
 
+/** What a kept search's rows hold: 2 adds each release's show entry. Searches kept before are asked again. */
+const ROWS_KEPT = 2;
+
 /** A show-wide search kept, whatever its age: what it lists at no cost. */
 interface ShowSearch {
   rows: Listed[];
   checkedAt: number;
 }
-const showKey = (q: string) => cacheKey({ kind: "animetosho-show", q });
+const showKey = (q: string) => cacheKey({ kind: "animetosho-show", q, rows: ROWS_KEPT });
 async function keptShowSearch(q: string): Promise<Listed[]> {
   return (await readJsonCache<ShowSearch>("results", showKey(q)).catch(() => undefined))?.rows ?? [];
 }
@@ -517,9 +525,11 @@ type ApiAttachment = { type?: string; url?: string; info?: { name?: string; lang
 interface ApiRelease {
   id: number;
   title: string;
+  anidb_aid?: number;
   status?: string;
   timestamp?: number;
   files?: Array<{
+    id?: number;
     filename?: string;
     info?: { mediainfo?: string };
     attachments?: ApiAttachment[];
@@ -541,11 +551,12 @@ function fileOfTrack(url: string | undefined): string | undefined {
  * A release's files and their subtitle tracks, kept 30 days (a mirrored release doesn't change).
  * One not yet complete, or with no subtitle track at all, is kept an hour: its tracks may come yet.
  */
-function release(id: number, tier: Tier): Promise<Release> {
+function release(id: number, tier: Tier, entryToo = false): Promise<Release> {
   const key = cacheKey({ kind: "animetosho-release", id });
   return shared(key, async () => {
     const cached = await readJsonCache<Release>("results", key);
-    if (cached) return cached;
+    // One kept before its entry was: read again where the entry is what is asked of it.
+    if (cached && !(entryToo && cached.anidb === undefined)) return cached;
     const body = await getJson<ApiRelease>(`${ANIMETOSHO_FEED}?${new URLSearchParams({ show: "torrent", id: String(id) })}`, tier);
     const files = body.files ?? [];
     // A track listed at the release's top belongs to the file its link names, or to the only file there is.
@@ -554,11 +565,13 @@ function release(id: number, tier: Tier): Promise<Release> {
       id: body.id,
       title: body.title,
       ...(body.timestamp ? { timestamp: body.timestamp } : {}),
+      anidb: Number(body.anidb_aid) > 0 ? Number(body.anidb_aid) : 0,
       files: files.map((f) => {
         const folders = (f.filename ?? "").split("/");
         const name = folders.pop() ?? "";
         return {
           name,
+          ...(typeof f.id === "number" ? { id: f.id } : {}),
           ...(folders.length ? { folder: folders.join("/") } : {}),
           englishVoicesOnly: englishVoicesOnly(f.info?.mediainfo ?? ""),
           tracks: [...(f.attachments ?? []), ...topFor(name)].flatMap((a): Track[] => {
@@ -672,6 +685,10 @@ export interface SignsSource {
   /** The track names and the release, as the activity log shows them. */
   signsName: string;
   release: string;
+  /** The release file the signs track is from, where its attachments' archive holds the fonts it names (songfonts.ts). */
+  pack?: FontsPack;
+  /** Its release is filed under another entry of the show than the episode's: tried after every other source. */
+  elsewhere?: boolean;
 }
 
 const ASS_FORMAT = /^(ass|ssa)$/i;
@@ -691,11 +708,19 @@ export function signsOf(rel: Release | undefined, request: StremioSubtitleReques
     if (!dialogue) continue;
     out.push(
       signs
-        ? { signs: `at${signs.place}`, partner: `at${dialogue.place}`, full: false, signsName: signs.name || "Signs", release: rel.title }
+        ? { signs: `at${signs.place}`, partner: `at${dialogue.place}`, full: false, signsName: signs.name || "Signs", release: rel.title, pack: { release: rel.id, ...(file.id ? { file: file.id } : {}), name: file.name } }
         : { signs: `at${dialogue.place}`, partner: `at${dialogue.place}`, full: true, signsName: dialogue.name || "English", release: rel.title }
     );
   }
   return out;
+}
+
+/**
+ * The episode's signs in one release, by the release's id: from its files as kept (a release read for
+ * an earlier episode holds every episode's tracks), with one request where they aren't.
+ */
+export async function releaseSigns(id: number, request: StremioSubtitleRequest, map: SeasonMap | undefined, tier: Tier): Promise<SignsSource[]> {
+  return signsOf(await release(id, tier).catch(() => undefined), request, map);
 }
 
 /** Where a release's video comes from, by its name: a disc, a web service or a TV capture. */
@@ -742,7 +767,11 @@ const MORE_AUDIO = /(?:^|[^a-z])(?:dual|multi)[ ._-]*audio/i;
  * captions' look-up), with the show's name searches already kept; of those, the ones whose files are
  * kept before any to be asked for; then a release whose video comes from where the playing file's
  * does (a disc's cut and timing are a disc's), then a dual-audio one (its signs are meant to be shown
- * with the dub). A full track waits until SIGNS_TRACK_LOOK releases asked for gave no signs track.
+ * with the dub). A release filed under another entry of the show than the episode's (`entry`: a sequel
+ * whose name holds the show's, a later run's batch) comes after every one filed under the episode's
+ * or under none, whichever search listed it: its signs are another series'. Its entry is what its
+ * search row says, else what its own answer says once it is opened (the search by ids says none). A
+ * full track waits until SIGNS_TRACK_LOOK releases asked for gave no signs track.
  * Only when all of those are tried does the show's name searches' answer add more. Its requests go in
  * `lane`'s tier, the signs' unless the caller moves it: after the dub captions' look-up for the list
  * being made, which it waits for, and ahead of everything else. A caller that has signs already moves
@@ -756,8 +785,9 @@ export async function* animeToshoSigns(
     tvdbId,
     filename,
     opened,
+    entry,
     lane = { tier: "signs" }
-  }: { tvdbId?: number; filename?: string; opened?: Array<{ title: string; gave: number; kept: boolean }>; lane?: { tier: Tier } } = {}
+  }: { tvdbId?: number; filename?: string; opened?: Array<{ title: string; gave: number; kept: boolean }>; entry?: number; lane?: { tier: Tier } } = {}
 ): AsyncGenerator<SignsSource> {
   if (!show) return;
   const titles = seasonTitles(request, map);
@@ -767,25 +797,40 @@ export async function* animeToshoSigns(
   const rank = (title: string) => (source && videoSource(title) === source ? 2 : 0) + (/(?:^|[^a-z])(?:dual|multi)[ ._-]*(?:audio|sub)?/i.test(title) ? 1 : 0);
   const fits = (row: Listed) =>
     settled(row.status) && row.num_files !== 0 && namesShow(row.title) && (holds([row.title], row.num_files ?? 1, request, map) || ((row.num_files ?? 1) > 1 && !namesOnlyAnotherSeason(row.title, request)));
+  /** Filed under another entry of the show than the episode's, by what its search row says. */
+  const elsewhere = (row: Listed) => Boolean(entry && row.anidb_aid && row.anidb_aid !== entry);
+  /** The rows of another entry, left unopened until every other release is tried; and the signs of a release whose own answer, once opened, says another entry. */
+  const last: Listed[] = [];
+  const lastGave: SignsSource[] = [];
   const seen = new Set<number>();
   /** Full tracks found, held back while a signs track may still turn up. */
   const held: SignsSource[] = [];
   let opens = 0;
   let asked = 0;
-  async function* from(rows: Listed[], most = SIGNS_RELEASES): AsyncGenerator<SignsSource> {
+  async function* from(rows: Listed[], most = SIGNS_RELEASES, atLast = false): AsyncGenerator<SignsSource> {
     let here = 0;
-    const ranked = [...new Map(rows.filter((row) => !seen.has(row.id) && fits(row)).map((row) => [row.id, row])).values()].sort(
+    const fitting = [...new Map(rows.filter((row) => !seen.has(row.id) && fits(row)).map((row) => [row.id, row])).values()];
+    if (!atLast) last.push(...fitting.filter(elsewhere));
+    const ranked = fitting.filter((row) => atLast || !elsewhere(row)).sort(
       (a, b) => rank(b.title) - rank(a.title) || (a.num_files ?? 1) - (b.num_files ?? 1) || (b.timestamp ?? 0) - (a.timestamp ?? 0)
     );
     const kept = await Promise.all(ranked.map((row) => readJsonCache<Release>("results", cacheKey({ kind: "animetosho-release", id: row.id })).then(Boolean, () => false)));
-    for (const [row, isKept] of [...ranked.map((row, i) => [row, kept[i]] as const).filter(([, k]) => k), ...ranked.map((row, i) => [row, kept[i]] as const).filter(([, k]) => !k)]) {
+    const order = ranked.map((row, i) => [row, kept[i]] as const);
+    // The ones kept before any to be asked for.
+    for (const [row, isKept] of [true, false].flatMap((k) => order.filter(([, isKept]) => isKept === k))) {
       if (opens >= SIGNS_RELEASES || here >= most) return;
       seen.add(row.id);
       opens++;
       here++;
-      const gave = signsOf(await release(row.id, lane.tier).catch(() => undefined), request, map);
+      const read = await release(row.id, lane.tier, Boolean(entry && !row.anidb_aid)).catch(() => undefined);
+      const gave = signsOf(read, request, map);
       opened?.push({ title: row.title, gave: gave.length, kept: isKept });
       if (!isKept) asked++;
+      // A row that didn't say its entry, and whose release does: another entry's signs wait with the rest of them.
+      if (!atLast && entry && read?.anidb && read.anidb !== entry) {
+        lastGave.push(...gave);
+        continue;
+      }
       for (const s of gave) if (!s.full) yield s;
       held.push(...gave.filter((s) => s.full));
       if (asked >= SIGNS_TRACK_LOOK) yield* held.splice(0);
@@ -807,6 +852,11 @@ export async function* animeToshoSigns(
     yield* held.splice(0);
     yield* from((await Promise.all(queries.filter((q) => !q.own).map((query) => showSearch(query, "later").catch(() => [] as Listed[])))).flat());
     yield* held.splice(0);
+    // Another entry's releases, when nothing of the episode's own gave signs: the ones opened already, then the rest.
+    yield* lastGave.filter((s) => !s.full);
+    yield* from(last, SIGNS_RELEASES, true);
+    yield* held.splice(0);
+    yield* lastGave.filter((s) => s.full);
   } catch (error) {
     noteError("animetosho", error);
     console.error(`animetosho: signs search failed: ${error instanceof Error ? error.message : error}`);

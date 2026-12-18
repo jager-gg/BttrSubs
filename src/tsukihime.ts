@@ -65,7 +65,13 @@ interface Release {
   totalsize?: number;
   audiolangs?: string[];
   sublangs?: string[];
+  /** How many files it holds. */
+  filecount?: number;
   animetosho?: boolean;
+  /** The show entry it files the release under, by its own id for it. */
+  anime?: { id?: number };
+  /** Filed under another entry than the episode's (episodeReleases). */
+  elsewhere?: boolean;
 }
 interface Attachment {
   id: number;
@@ -174,14 +180,20 @@ function namesAnotherEpisode(name: string, request: StremioSubtitleRequest): boo
 
 const bare = (name: string) => name.toLowerCase().replace(/\.(mkv|mp4|avi)$/, "");
 
-/** Every release TsukiHime lists under the episode, by the show's AniDB entry; undefined when the lists don't place the episode or it doesn't answer. */
-async function listedReleases(request: StremioSubtitleRequest): Promise<Release[] | undefined> {
+/** The episode's show entry as TsukiHime numbers it, and the entry's own number for the episode; undefined when the lists don't place the episode or it doesn't answer. */
+async function entryHere(request: StremioSubtitleRequest): Promise<{ id: number; episode: number } | undefined> {
   const placed = request.imdbId && request.season !== undefined && request.episode ? await animeEpisode(request.imdbId, request.season, request.episode).catch(() => undefined) : undefined;
   if (!placed) return undefined;
   const anime = await getJson<{ id?: number; anime?: { id?: number }; results?: Array<{ id?: number }> }>(`/animes/anidb/${placed.anidbId}`, ANIME_TTL_S);
   const id = anime?.id ?? anime?.anime?.id ?? anime?.results?.[0]?.id;
-  if (!id) return undefined;
-  return (await getJson<{ results?: Release[] }>(`/animes/${id}/episodes/${placed.episode}?limit=100`, EPISODE_TTL_S))?.results;
+  return id ? { id, episode: placed.episode } : undefined;
+}
+
+/** Every release TsukiHime lists under the episode, by the show's AniDB entry; undefined when the lists don't place the episode or it doesn't answer. */
+async function listedReleases(request: StremioSubtitleRequest): Promise<Release[] | undefined> {
+  const entry = await entryHere(request);
+  if (!entry) return undefined;
+  return (await getJson<{ results?: Release[] }>(`/animes/${entry.id}/episodes/${entry.episode}?limit=100`, EPISODE_TTL_S))?.results;
 }
 
 /**
@@ -207,7 +219,10 @@ async function episodeReleases(request: StremioSubtitleRequest, showName: string
   if (words.length < 2) return [];
   const q = `${words} S${String(request.season).padStart(2, "0")}E${String(request.episode).padStart(2, "0")}`;
   const found = await getJson<{ results?: Release[] }>(`/search/torrents?q=${encodeURIComponent(q)}&limit=50`, EPISODE_TTL_S);
-  return (found?.results ?? []).filter((r) => isEpisode(r.name, request));
+  // A search by name also finds another entry of the show (a sequel whose name holds the show's): marked, and after the rest.
+  const own = (await entryHere(request).catch(() => undefined))?.id;
+  const named = (found?.results ?? []).filter((r) => isEpisode(r.name, request)).map((r) => (own && r.anime?.id && r.anime.id !== own ? { ...r, elsewhere: true } : r));
+  return [...named.filter((r) => !r.elsewhere), ...named.filter((r) => r.elsewhere)];
 }
 
 /**
@@ -318,19 +333,28 @@ export function isDubCaptions(subtitle: SubSourceSubtitle): boolean {
   return subtitle.source === "tsukihime" && subtitle.productionType === "official" && (subtitle.commentary ?? "").startsWith("English Dub captions");
 }
 
-/** The words of a "th" subtitle: its track from TsukiHime's storage, unpacked. */
-export async function downloadTsukihime(ref: string): Promise<Buffer> {
-  const place = /^th(t?)(\d{1,12})$/.exec(ref);
-  if (!place) throw new Error(`unknown subtitle ${ref}`);
-  const id = Number(place[2]);
-  const url = `${TSUKIHIME_STORAGE}/${place[1] ? "tosho/attach" : "attach"}/${id.toString(16).toUpperCase().padStart(8, "0")}/${id}.xz`;
+/** An attachment from TsukiHime's storage, unpacked: its own, or one of the archive Anime Tosho gathered (`tosho`). */
+export async function tsukihimeAttachment(id: number, tosho: boolean, maxBytes: number): Promise<Buffer> {
+  const url = `${TSUKIHIME_STORAGE}/${tosho ? "tosho/attach" : "attach"}/${id.toString(16).toUpperCase().padStart(8, "0")}/${id}.xz`;
   const response = await paced("tsukihime", tsukihimePace, () => {
     count("api.tsukihime");
     return fetch(url, { headers: { "user-agent": HEADERS["user-agent"] }, signal: AbortSignal.timeout(15_000) });
   });
-  if (!response.ok) throw new Error(`download of ${ref} failed: HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   // Its own tracks are packed with a SHA-256 check, the archive's with a CRC32: both are read (xz.ts).
-  return unxz(await readCapped(response, MAX_PACKED_BYTES), MAX_TRACK_BYTES);
+  return unxz(await readCapped(response, Math.min(MAX_PACKED_BYTES, maxBytes)), maxBytes);
+}
+
+/** The words of a "th" subtitle: its track from TsukiHime's storage, unpacked. */
+export async function downloadTsukihime(ref: string): Promise<Buffer> {
+  const place = /^th(t?)(\d{1,12})$/.exec(ref);
+  if (!place) throw new Error(`unknown subtitle ${ref}`);
+  try {
+    return await tsukihimeAttachment(Number(place[2]), Boolean(place[1]), MAX_TRACK_BYTES);
+  } catch (error) {
+    if (error instanceof Error && /^HTTP \d+$/.test(error.message)) throw new Error(`download of ${ref} failed: ${error.message}`);
+    throw error;
+  }
 }
 
 /** Whether a release's audio is English and nothing else: an English dub's own release. */
@@ -361,7 +385,8 @@ const SIGNS_TRACK_LOOK = 2;
  * Anime Tosho's signs (animetosho.ts signsOf), whose archive this list holds. Releases whose video comes
  * from where the playing file's does go first (a disc's cut and timing are a disc's), then ones with the
  * dub beside the original (their signs are meant to be shown with the dub). A full track waits until
- * SIGNS_TRACK_LOOK releases gave no signs track.
+ * SIGNS_TRACK_LOOK releases gave no signs track. When none of the episode's own releases has a signs
+ * track, the season's releases with the dub beside the original are looked through too (seasonReleases).
  */
 export async function* tsukihimeSigns(request: StremioSubtitleRequest, showName: string | undefined, filename?: string): AsyncGenerator<SignsSource> {
   if (request.type !== "series") return;
@@ -369,27 +394,52 @@ export async function* tsukihimeSigns(request: StremioSubtitleRequest, showName:
   const from = filename ? videoSource(filename) : undefined;
   const rank = (r: Release) => (from && videoSource(r.name) === from ? 2 : 0) + (english(r.audiolangs) && (r.audiolangs ?? []).length > 1 ? 1 : 0);
   await listsFirst();
-  const releases = (await episodeReleases(request, showName)).filter((r) => english(r.sublangs)).sort((a, b) => rank(b) - rank(a));
+  const releases = (await episodeReleases(request, showName)).filter((r) => english(r.sublangs)).sort((a, b) => Number(Boolean(a.elsewhere)) - Number(Boolean(b.elsewhere)) || rank(b) - rank(a));
   const held: SignsSource[] = [];
   let opened = 0;
-  for (const release of releases) {
-    if (opened >= SIGNS_RELEASES) break;
-    opened++;
-    await listsFirst();
-    const detail = await getJson<{ files?: ReleaseFile[]; animetosho?: boolean }>(`/torrents/${release.id}`, RELEASE_TTL_S);
-    const files = detail?.files ?? [];
-    const file = files.length === 1 ? files[0] : files.find((f) => isEpisode(f.filename, request));
-    const tracks = (file?.attachments ?? []).filter((t) => t.type === 1 && t.id && /^(ass|ssa)$/i.test(t.info?.codec ?? "") && sameLanguage(t.info?.lang, "en"));
-    const partial = (t: Attachment) => t.info?.forced === 1 || SIGNS_TRACK.test(t.info?.name ?? "");
-    const signs = tracks.find(partial);
-    // The dialogue of the original audio: the dub's own captions follow other voices.
-    const dialogue = tracks.find((t) => !partial(t) && !CAPTIONS.test(t.info?.name ?? ""));
-    if (dialogue) {
-      const ref = (t: Attachment) => `th${detail?.animetosho || release.animetosho ? "t" : ""}${t.id}`;
-      if (signs) yield { signs: ref(signs), partner: ref(dialogue), full: false, signsName: signs.info?.name || "Signs", release: release.name };
-      else held.push({ signs: ref(dialogue), partner: ref(dialogue), full: true, signsName: dialogue.info?.name || "English", release: release.name });
+  let signsTracks = 0;
+  async function* through(list: Release[]): AsyncGenerator<SignsSource> {
+    for (const release of list) {
+      if (opened >= SIGNS_RELEASES) break;
+      opened++;
+      await listsFirst();
+      const detail = await getJson<{ files?: ReleaseFile[]; animetosho?: boolean }>(`/torrents/${release.id}`, RELEASE_TTL_S);
+      const files = detail?.files ?? [];
+      const file = files.length === 1 ? files[0] : files.find((f) => isEpisode(f.filename, request));
+      const tracks = (file?.attachments ?? []).filter((t) => t.type === 1 && t.id && /^(ass|ssa)$/i.test(t.info?.codec ?? "") && sameLanguage(t.info?.lang, "en"));
+      const partial = (t: Attachment) => t.info?.forced === 1 || SIGNS_TRACK.test(t.info?.name ?? "");
+      const signs = tracks.find(partial);
+      // The dialogue of the original audio: the dub's own captions follow other voices.
+      const dialogue = tracks.find((t) => !partial(t) && !CAPTIONS.test(t.info?.name ?? ""));
+      if (dialogue) {
+        const ref = (t: Attachment) => `th${detail?.animetosho || release.animetosho ? "t" : ""}${t.id}`;
+        // The file's fonts, each an attachment of its own (type 0), for a configuration that sends songs in theirs.
+        const fonts = (file?.attachments ?? []).flatMap((t) => (t.type === 0 && t.id && t.info?.name ? [{ id: t.id, name: t.info.name, tosho: Boolean(detail?.animetosho || release.animetosho) }] : []));
+        if (signs) signsTracks++;
+        if (signs) yield { signs: ref(signs), partner: ref(dialogue), full: false, signsName: signs.info?.name || "Signs", release: release.name, ...(fonts.length ? { pack: { tsukihime: fonts } } : {}), ...(release.elsewhere ? { elsewhere: true } : {}) };
+        else held.push({ signs: ref(dialogue), partner: ref(dialogue), full: true, signsName: dialogue.info?.name || "English", release: release.name, ...(release.elsewhere ? { elsewhere: true } : {}) });
+      }
+      if (opened >= SIGNS_TRACK_LOOK) yield* held.splice(0);
     }
-    if (opened >= SIGNS_TRACK_LOOK) yield* held.splice(0);
   }
+  yield* through(releases);
+  // The season's releases get as many looks as the episode's own had.
+  if (!signsTracks) opened = 0;
+  if (!signsTracks) yield* through((await seasonReleases(request, showName)).filter((r) => english(r.sublangs) && !releases.some((had) => had.id === r.id)));
   yield* held.splice(0);
+}
+
+/**
+ * The season's releases of many files with the dub beside the original, by the show's name: an older
+ * show's signs track is often in a release of its whole season alone, which no episode's list holds.
+ * One filed under another entry of the show than the episode's is marked, and goes after the rest.
+ */
+async function seasonReleases(request: StremioSubtitleRequest, showName: string | undefined): Promise<Release[]> {
+  if (!showName || !request.season || !request.episode) return [];
+  const words = showName.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  if (words.length < 2) return [];
+  const found = await getJson<{ results?: Release[] }>(`/search/torrents?q=${encodeURIComponent(`${words} Dual Audio S${String(request.season).padStart(2, "0")}`)}&limit=50`, EPISODE_TTL_S);
+  const own = (await entryHere(request).catch(() => undefined))?.id;
+  const many = (found?.results ?? []).filter((r) => (r.filecount ?? 0) > 1 && !namesAnotherEpisode(r.name, request)).map((r) => (own && r.anime?.id && r.anime.id !== own ? { ...r, elsewhere: true } : r));
+  return [...many.filter((r) => !r.elsewhere), ...many.filter((r) => r.elsewhere)];
 }

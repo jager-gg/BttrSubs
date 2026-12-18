@@ -76,12 +76,30 @@ export function closerSearch(configuration: string, videoId: string, language: s
 
 /**
  * What a search found for the listed subtitle, waited on for at most `waitMs`: undefined when no
- * search was made for it, it found nothing closer, or it isn't done in time.
+ * search was made for it, it found nothing closer, or it isn't done in time. `measuredAnewAt`: when
+ * the file's lines, which every try is measured on, were last replaced by others (a track shown to be
+ * off its voices gives way to a subtitle that is on them); a search begun before then measured
+ * closeness to lines that are no measure any more, and is forgotten.
  */
-export async function closerThan(configuration: string, videoId: string, language: string, file: string, listed: string, waitMs: number): Promise<Closer | undefined> {
-  const kept = searches.get(keyOf(configuration, videoId, language, file, listed));
+export async function closerThan(
+  configuration: string,
+  videoId: string,
+  language: string,
+  file: string,
+  listed: string,
+  waitMs: number,
+  measuredAnewAt?: () => Promise<number | undefined>
+): Promise<Closer | undefined> {
+  const key = keyOf(configuration, videoId, language, file, listed);
+  const kept = searches.get(key);
   if (!kept || Date.now() - kept.at >= KEPT_MS) return undefined;
-  return Promise.race([kept.job, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), Math.max(0, waitMs)).unref())]);
+  const found = await Promise.race([kept.job, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), Math.max(0, waitMs)).unref())]);
+  const anew = found && measuredAnewAt ? await measuredAnewAt().catch(() => undefined) : undefined;
+  if (anew !== undefined && kept.at < anew) {
+    if (searches.get(key) === kept) searches.delete(key);
+    return undefined;
+  }
+  return found;
 }
 
 /**

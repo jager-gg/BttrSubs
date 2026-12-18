@@ -17,6 +17,7 @@ import { promisify } from "node:util";
 import { cachePath, writeFileAtomic } from "./cache.js";
 import { ANIDB_CLIENT, ANIDB_CLIENT_VER, config, DEFAULT_AIOSTREAMS_BASE, DEFAULTS, ENV_ONLY, envIsSet, fromEnv, parseNumber, parseOrigins, parseSwitch, parseTimeZone, RANGES } from "./config.js";
 import { anidbClientChanged } from "./anidb.js";
+import { cleanUpNow } from "./cleanup.js";
 import { setLogLimits } from "./logs.js";
 import { forgetStoredSettings } from "./profile.js";
 
@@ -39,6 +40,8 @@ export const SETTING_KEYS = [
   "timeZone",
   "logDays",
   "logMaxMb",
+  "cacheDays",
+  "readingsDays",
   "updateCheck"
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
@@ -61,7 +64,9 @@ export const ENV_NAME: Record<SettingKey, string> = {
   anidbClientVer: "ANIDB_CLIENT_VER",
   animeTitlesDataset: "ANIME_TITLES_DATASET",
   logDays: "LOG_DAYS",
-  logMaxMb: "LOG_MAX_MB"
+  logMaxMb: "LOG_MAX_MB",
+  cacheDays: "CACHE_DAYS",
+  readingsDays: "READINGS_DAYS"
 };
 
 /** AniDB's client is its name and its version: set together or not at all, and reset together. */
@@ -91,6 +96,8 @@ interface Saved {
   animeTitlesDataset?: boolean;
   logDays?: number;
   logMaxMb?: number;
+  cacheDays?: number;
+  readingsDays?: number;
 }
 
 let saved: Saved = {};
@@ -230,6 +237,14 @@ const CHECKS: { [K in Exclude<SettingKey, "addonPassword">]: (raw: unknown) => C
     const value = wholeNumber(raw, RANGES.logDays);
     return value !== undefined ? { value } : { error: `Log days kept: whole days, from ${RANGES.logDays[0]} (no log files) to ${RANGES.logDays[1]}` };
   },
+  cacheDays: (raw) => {
+    const value = wholeNumber(raw, RANGES.cacheDays);
+    return value !== undefined ? { value } : { error: `Cache kept: whole days, from ${RANGES.cacheDays[0]} to ${RANGES.cacheDays[1]}` };
+  },
+  readingsDays: (raw) => {
+    const value = wholeNumber(raw, RANGES.readingsDays);
+    return value !== undefined ? { value } : { error: `File readings kept: whole days, from ${RANGES.readingsDays[0]} to ${RANGES.readingsDays[1]}` };
+  },
   logMaxMb: (raw) => {
     const value = parseNumber(String(raw ?? "").trim());
     return value !== undefined && value >= RANGES.logMaxMb[0] && value <= RANGES.logMaxMb[1] ? { value } : { error: `Log size limit: a number of MB, from ${RANGES.logMaxMb[0]} to ${thousands(RANGES.logMaxMb[1])}` };
@@ -269,6 +284,13 @@ function apply(): void {
     config.logMaxMb = logMaxMb;
     setLogLimits(logDays, logMaxMb * 1e6);
   }
+  const cacheDays = saved.cacheDays ?? fromEnv.cacheDays ?? DEFAULTS.cacheDays;
+  const readingsDays = saved.readingsDays ?? fromEnv.readingsDays ?? DEFAULTS.readingsDays;
+  // A shorter length takes effect at once, as fewer log days do: what is now past it is deleted.
+  const shorter = loaded && (cacheDays < config.cacheDays || readingsDays < config.readingsDays);
+  config.cacheDays = cacheDays;
+  config.readingsDays = readingsDays;
+  if (shorter) void cleanUpNow().catch(() => undefined);
   // Links are checked against the accepted instances when read: read them again under the new list.
   forgetStoredSettings();
 }
@@ -357,7 +379,9 @@ export function settingsView(): SettingView[] {
     anidbClientVer: { value: config.anidbClientVer ?? 0, fromEnv: fromEnv.anidbClientVer !== undefined, resetValue: String(fromEnv.anidbClientVer ?? 0) },
     animeTitlesDataset: { value: config.animeTitlesDataset, fromEnv: fromEnv.animeTitlesDataset !== undefined, resetValue: (fromEnv.animeTitlesDataset ?? DEFAULTS.animeTitlesDataset) ? "on" : "off" },
     logDays: { value: config.logDays, fromEnv: fromEnv.logDays !== undefined, resetValue: String(fromEnv.logDays ?? DEFAULTS.logDays) },
-    logMaxMb: { value: config.logMaxMb, fromEnv: fromEnv.logMaxMb !== undefined, resetValue: String(fromEnv.logMaxMb ?? DEFAULTS.logMaxMb) }
+    logMaxMb: { value: config.logMaxMb, fromEnv: fromEnv.logMaxMb !== undefined, resetValue: String(fromEnv.logMaxMb ?? DEFAULTS.logMaxMb) },
+    cacheDays: { value: config.cacheDays, fromEnv: fromEnv.cacheDays !== undefined, resetValue: String(fromEnv.cacheDays ?? DEFAULTS.cacheDays) },
+    readingsDays: { value: config.readingsDays, fromEnv: fromEnv.readingsDays !== undefined, resetValue: String(fromEnv.readingsDays ?? DEFAULTS.readingsDays) }
   };
   return SETTING_KEYS.map((key) => {
     const { fromEnv: inEnv, ...view } = views[key];
