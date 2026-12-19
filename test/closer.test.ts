@@ -5,7 +5,7 @@
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { CLOSE_NEAR, closerOf, closerSearch, closerThan, forgetCloser, noteWon, releaseOf, wonBefore } from "../src/closer.js";
+import { CLOSE_NEAR, closerOf, closerOnceHeard, closerSearch, closerThan, forgetCloser, noteWon, releaseOf, wonBefore } from "../src/closer.js";
 import { nearShare } from "../src/sync.js";
 
 // A cache folder of this file's own, set before anything loads src/config.ts (which reads CACHE_DIR once):
@@ -74,6 +74,18 @@ describe("a search for a closer subtitle", () => {
     // Lines kept since: it measured closeness to the ones they replaced.
     expect(await closerThan(...at, "ss5", 0, async () => began + 1000)).toBeUndefined();
     expect(await closerThan(...at, "ss5", 0)).toBeUndefined();
+  });
+  it("lets nothing take the listed subtitle's place while the file's audio is still being heard past the wait", async () => {
+    const found = { ref: "ss8", season: 1, episode: 5, near: 0.95 };
+    const never = async () => { throw new Error("not asked"); };
+    // No hearing under way: the closer one stands, and nothing is waited for.
+    expect(await closerOnceHeard(found, false, never, never)).toBe(found);
+    expect(await closerOnceHeard(undefined, true, never, never)).toBeUndefined();
+    // The hearing ended within the wait: the search is asked again, and its answer then is the one.
+    expect(await closerOnceHeard(found, true, async () => true, async () => undefined)).toBeUndefined();
+    expect(await closerOnceHeard(found, true, async () => true, async () => found)).toBe(found);
+    // It outlasted the wait: the measure is in doubt, and the search isn't asked.
+    expect(await closerOnceHeard(found, true, async () => false, never)).toBeUndefined();
   });
   it("answers nothing when the search fails", async () => {
     expect(await closerSearch(...at, "ss4", async () => { throw new Error("source down"); })).toBeUndefined();

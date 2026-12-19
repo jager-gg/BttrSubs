@@ -170,7 +170,9 @@ describe("more of the audio heard for a file with no subtitle track", () => {
       const starts = srtStarts(await readFile(served, "utf8"));
       return sorted.filter((l, i) => Math.abs(starts[i] - l.truth) <= 300).length / sorted.length;
     };
-    return { filename, anchors, caption, run, key, off, store: (r: FileAnchors) => writeFile(anchors, JSON.stringify({ ...r, filename })) };
+    /** A download's wait on a hearing: the subtitle synced again once it ends within waitMs. */
+    const waited = (waitMs: number, hearing: Promise<unknown> | undefined) => sync.syncedByVoices(key, caption, AIOSTREAMS, `tt0000002:2:${n}`, "series", filename, "Arabic", waitMs, hearing);
+    return { filename, anchors, caption, run, key, off, waited, store: (r: FileAnchors) => writeFile(anchors, JSON.stringify({ ...r, filename })) };
   }
 
   it("hears five more spots when the first five don't time the subtitle, without being waited on", async () => {
@@ -183,6 +185,27 @@ describe("more of the audio heard for a file with no subtitle track", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(String(fetch.mock.calls[0][0])).toContain("/stream/series/");
     expect(sync.MORE_SPOTS).toHaveLength(5);
+  });
+
+  it("is what a download of the untimed subtitle waits on: timed by ten windows when they land in its time, nothing past it", async () => {
+    stalled();
+    const p = await play(speechOnlyFile(ep.duration, sparse), lines);
+    expect((await p.run())?.anchors).toHaveLength(0);
+    // The further spots are being heard, and a download has that hearing to wait on.
+    const hearing = sync.speechBeingHeard(p.filename);
+    expect(hearing).toBeDefined();
+    // It outlasts the wait: nothing takes the untimed subtitle's place.
+    expect(await p.waited(50, hearing)).toBeUndefined();
+    // No hearing under way for a file: nothing is waited for.
+    expect(sync.speechBeingHeard("Another.Show.S01E01.mp4")).toBeUndefined();
+    expect(await p.waited(5000, undefined)).toBeUndefined();
+    // The spots land while the download waits (stored as the read stores them): it goes out timed by them.
+    const landing = new Promise<void>((resolve) => setTimeout(() => void p.store(speechOnlyFile(ep.duration, sparse, { more: true })).then(resolve), 100));
+    const timed = await p.waited(5000, landing);
+    expect(timed?.speechPending).toBeUndefined();
+    expect(timed?.bySpeech).toBe(true);
+    expect(timed?.anchors.length).toBeGreaterThanOrEqual(3);
+    expect(await p.off(timed!.file)).toBeGreaterThan(0.9);
   });
 
   it("syncs again by ten windows once they are heard, and only then", async () => {

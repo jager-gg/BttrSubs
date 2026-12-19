@@ -65,8 +65,67 @@ export function language(b: Uint8Array, at: number): string {
  */
 const TAIL_AT_ONCE = 8 * 1024 * 1024;
 
-/** The moov box of the MP4 at url, read whole, or undefined when there's none (not an MP4). */
+/**
+ * Where the moov box of an MP4 ends, counted from the file's start, when the file's first bytes
+ * (`head`) show it: an MP4 that opens with its moov. Undefined for any other file, for a moov that
+ * starts past `head` (at the file's end) and for one bigger than MAX_MOOV_BYTES. What reads the file's
+ * header next can then ask for the whole of it in one request.
+ */
+export function moovEnd(head: Uint8Array): number | undefined {
+  if (head.length < 8 || !["ftyp", "styp", "moov", "free", "wide"].includes(fourcc(head, 4))) return undefined;
+  let at = 0;
+  for (let hops = 0; hops < MAX_TOP_BOXES && at + 8 <= head.length; hops++) {
+    let size = u32(head, at);
+    if (size === 1) {
+      if (at + 16 > head.length) return undefined;
+      size = u64(head, at + 8);
+    }
+    if (size < 8) return undefined;
+    if (fourcc(head, at + 4) === "moov") return size <= MAX_MOOV_BYTES ? at + size : undefined;
+    at += size;
+  }
+  return undefined;
+}
+
+/**
+ * A file's moov as last read, shared for MOOV_KEPT_MS: a first play asks for it three times over (the
+ * probe, the text tracks' timing, the audio index), and it is megabytes. The oldest go first past
+ * MOOVS_KEPT_BYTES.
+ */
+const moovs = new Map<string, { at: number; read: Promise<{ moov: Uint8Array; bytesRead: number } | undefined> }>();
+const MOOV_KEPT_MS = 10 * 60 * 1000;
+const MOOVS_KEPT_BYTES = 64 * 1024 * 1024;
+
+/** The moov box of the MP4 at url, read whole and shared, or undefined when there's none (not an MP4). bytesRead: what this call read. */
 export async function readMoov(url: string, timeoutMs: number): Promise<{ moov: Uint8Array; bytesRead: number } | undefined> {
+  const now = Date.now();
+  for (const [key, kept] of moovs) if (now - kept.at >= MOOV_KEPT_MS) moovs.delete(key);
+  const kept = moovs.get(url);
+  if (kept) {
+    const had = await kept.read;
+    return had ? { moov: had.moov, bytesRead: 0 } : undefined;
+  }
+  const read = fetchMoov(url, timeoutMs);
+  moovs.set(url, { at: now, read });
+  // A failed read isn't kept: the next reader tries for itself.
+  read.catch(() => moovs.get(url)?.read === read && moovs.delete(url));
+  const got = await read;
+  let total = 0;
+  for (const other of moovs.values()) total += (await other.read.catch(() => undefined))?.moov.length ?? 0;
+  for (const key of moovs.keys()) {
+    if (total <= MOOVS_KEPT_BYTES || key === url) continue;
+    total -= (await moovs.get(key)?.read.catch(() => undefined))?.moov.length ?? 0;
+    moovs.delete(key);
+  }
+  return got;
+}
+
+/** Forgets every moov kept (tests). */
+export function forgetMoovs(): void {
+  moovs.clear();
+}
+
+async function fetchMoov(url: string, timeoutMs: number): Promise<{ moov: Uint8Array; bytesRead: number } | undefined> {
   // Shared with the Matroska read and the hash, which start with the same bytes.
   const { bytes: head, readHere, size: fileSize } = await fileHead(url, timeoutMs, HEAD_BYTES);
   if (head.length < 8 || !["ftyp", "styp", "moov", "free", "wide"].includes(fourcc(head, 4))) return undefined;
@@ -228,4 +287,119 @@ export async function readMp4Timing(url: string, timeoutMs = 20000): Promise<Mkv
   }
   if (![...lines.values()].some((l) => l.length > 0)) return undefined;
   return { duration: Math.round((movieDuration / movieScale) * 1000), tracks, lines, bytesRead: read.bytesRead };
+}
+
+// ---------- the file's tracks and length, as a probe gives them ----------
+
+/** A probe's answer about a file, in the shape ffprobe gives it: what the sync asks of a header. */
+export interface Mp4Probe {
+  format: { duration: string; size?: string; bit_rate?: string };
+  streams: Array<{ index: number; codec_type: string; codec_name: string; tags: { language: string }; disposition: { forced: number; default: number } }>;
+}
+
+/** ffprobe's names for the sample entries a track's type and text checks look at; any other goes by its own four letters. */
+const CODEC_NAMES: Record<string, string> = {
+  avc1: "h264", avc3: "h264", hvc1: "hevc", hev1: "hevc", dvh1: "hevc", dvhe: "hevc", av01: "av1", vp09: "vp9", vp08: "vp8", mp4v: "mpeg4",
+  mp4a: "aac", "ac-3": "ac3", "ec-3": "eac3", dtsc: "dts", dtsh: "dts", dtsl: "dts", dtse: "dts", mlpa: "truehd", Opus: "opus", fLaC: "flac", alac: "alac", ".mp3": "mp3",
+  tx3g: "mov_text", text: "mov_text", wvtt: "webvtt", stpp: "ttml", c608: "eia_608", mp4s: "dvd_subtitle"
+};
+
+/**
+ * mdhd's language as ffprobe names it: three packed letters, or (below 0x400) one of the old
+ * QuickTime numbers, of which the ones listed here are read; null for another number, which is
+ * left to ffprobe.
+ */
+const QUICKTIME_LANGUAGES = ["eng", "fra", "ger", "ita", "dut", "sve", "spa", "dan", "por", "nor", "heb", "jpn", "ara", "fin", "gre"];
+function probedLanguage(b: Uint8Array, at: number): string | null {
+  const v = (b[at] << 8) | b[at + 1];
+  if (v < 0x400) return QUICKTIME_LANGUAGES[v] ?? null;
+  return language(b, at);
+}
+
+/** Whether the track's user data marks it forced: a `kind` box of the DASH role scheme saying "forced-subtitle", as muxers write the disposition. */
+function markedForced(b: Uint8Array, trak: Box): boolean {
+  const udta = child(b, trak, "udta");
+  if (!udta) return false;
+  return boxes(b, udta.start, udta.end).some((k) => k.type === "kind" && new TextDecoder("latin1").decode(b.subarray(k.start + 4, k.end)).split("\0").includes("forced-subtitle"));
+}
+
+/**
+ * What an `mp4a` sample entry holds, by its esds box's object type: AAC unless it says MP3, AC-3,
+ * E-AC-3 or DTS (the entry names the container's audio kind, not the codec).
+ */
+function mp4aCodec(b: Uint8Array, stsd: Box): string {
+  const from = stsd.start + 16;
+  for (let at = from; at + 12 <= stsd.end; at++) {
+    if (fourcc(b, at) !== "esds") continue;
+    let p = at + 8;
+    const length = () => {
+      while (p < stsd.end && b[p] & 0x80) p++;
+      p++;
+    };
+    if (b[p++] !== 0x03) return "aac";
+    length();
+    const flags = b[p + 2];
+    p += 3 + (flags & 0x80 ? 2 : 0) + (flags & 0x20 ? 2 : 0);
+    if (flags & 0x40) p += 1 + b[p];
+    if (b[p++] !== 0x04) return "aac";
+    length();
+    const type = b[p];
+    return type === 0x69 || type === 0x6b ? "mp3" : type === 0xa5 ? "ac3" : type === 0xa6 ? "eac3" : type === 0xa9 ? "dts" : "aac";
+  }
+  return "aac";
+}
+
+/**
+ * The file's length and tracks from its moov, as ffprobe reports them: each trak a stream, numbered
+ * in the order they lie; its kind by its handler, a text track another track names as its chapters
+ * (tref/chap) being data, not subtitles; its language from mdhd; default where tkhd marks it enabled,
+ * forced where its user data says so. A track's name is left out, as ffprobe gives it under another
+ * tag than a title. Undefined for a moov with no length or no track (a fragmented file keeps them
+ * elsewhere) and for a language number not read here: ffprobe reads those.
+ */
+export function probeOfMoov(b: Uint8Array, fileSize?: number): Mp4Probe | undefined {
+  const top = boxes(b, 0, b.length);
+  const mvhd = top.find((x) => x.type === "mvhd");
+  if (!mvhd || top.some((x) => x.type === "mvex")) return undefined;
+  const v = b[mvhd.start];
+  const scale = u32(b, mvhd.start + (v === 1 ? 20 : 12));
+  const ticks = v === 1 ? u64(b, mvhd.start + 24) : u32(b, mvhd.start + 16);
+  if (!scale || !ticks || (v !== 1 && ticks === 0xffffffff)) return undefined;
+  const seconds = ticks / scale;
+  const traks = top.filter((x) => x.type === "trak");
+  const idOf = (trak: Box) => {
+    const tkhd = child(b, trak, "tkhd");
+    return tkhd ? u32(b, tkhd.start + (b[tkhd.start] === 1 ? 20 : 12)) : 0;
+  };
+  // The tracks other tracks name as their chapters.
+  const chapters = new Set<number>();
+  for (const trak of traks) {
+    const chap = path(b, trak, "tref", "chap");
+    if (chap) for (let at = chap.start; at + 4 <= chap.end; at += 4) chapters.add(u32(b, at));
+  }
+  const streams: Mp4Probe["streams"] = [];
+  let unread = false;
+  traks.forEach((trak, index) => {
+    const tkhd = child(b, trak, "tkhd");
+    const mdia = child(b, trak, "mdia");
+    const mdhd = child(b, mdia, "mdhd");
+    const hdlr = child(b, mdia, "hdlr");
+    const stsd = path(b, mdia, "minf", "stbl", "stsd");
+    const handler = hdlr ? fourcc(b, hdlr.start + 8) : "";
+    const entry = stsd && stsd.start + 16 <= stsd.end ? fourcc(b, stsd.start + 12) : "";
+    const text = ["sbtl", "text", "subt", "clcp"].includes(handler);
+    const codec_type = handler === "vide" ? "video" : handler === "soun" ? "audio" : text && !chapters.has(idOf(trak)) ? "subtitle" : "data";
+    const lang = mdhd ? probedLanguage(b, mdhd.start + (b[mdhd.start] === 1 ? 32 : 20)) : "und";
+    if (lang === null) unread = true;
+    streams.push({
+      index,
+      codec_type,
+      codec_name: codec_type === "data" ? "bin_data" : entry === "mp4a" && stsd ? mp4aCodec(b, stsd) : (CODEC_NAMES[entry] ?? entry.trim().toLowerCase()),
+      tags: { language: lang ?? "und" },
+      disposition: { forced: markedForced(b, trak) ? 1 : 0, default: tkhd && b[tkhd.start + 3] & 1 ? 1 : 0 }
+    });
+  });
+  if (unread) return undefined;
+  if (!streams.some((s) => s.codec_type === "audio" || s.codec_type === "video")) return undefined;
+  return { format: { duration: String(seconds), ...(fileSize ? { size: String(fileSize), bit_rate: String(Math.round((fileSize * 8) / seconds)) } : {}) }, streams };
 }

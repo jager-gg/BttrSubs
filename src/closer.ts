@@ -103,6 +103,17 @@ export async function closerThan(
 }
 
 /**
+ * A closer subtitle found while the file's audio is being heard: the hearing may show the track every
+ * try was measured on to be off its voices, so it is waited for (`ended`: whether it ended within the
+ * wait) and the search is asked again (`again`, which drops one measured on such a track). A hearing
+ * that outlasts the wait leaves the measure in doubt: nothing takes the listed subtitle's place.
+ */
+export async function closerOnceHeard(closer: Closer | undefined, hearing: boolean, ended: () => Promise<boolean>, again: () => Promise<Closer | undefined>): Promise<Closer | undefined> {
+  if (!closer || !hearing) return closer;
+  return (await ended()) ? again() : undefined;
+}
+
+/**
  * The pick among candidates tried in ranked order, each with how closely it sits (`near`): the
  * first that sits on the file's lines (CLOSE_NEAR), else the closest, when it is closer than the
  * listed one by CLOSER_MARGIN.

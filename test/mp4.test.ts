@@ -3,7 +3,7 @@
  * stand-in host that answers range requests.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readMp4Timing } from "../src/mp4.js";
+import { forgetMoovs, moovEnd, probeOfMoov, readMoov, readMp4Timing } from "../src/mp4.js";
 
 const bytes = (...parts: Array<Uint8Array | number[]>) => {
   const all = parts.map((p) => (p instanceof Uint8Array ? p : Uint8Array.from(p)));
@@ -57,7 +57,10 @@ function host(file: Uint8Array) {
     return new Response(new Uint8Array(file.subarray(from, to + 1)), { status: 206 });
   });
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forgetMoovs();
+});
 
 const LINES: Array<[number, number]> = [[1000, 3000], [4000, 6500], [10000, 12000], [12000, 13500]];
 
@@ -83,5 +86,96 @@ describe("an MP4's text track timed from its sample tables", () => {
     expect(await readMp4Timing("https://files.example/c.mkv")).toBeUndefined();
     host(bytes(ftyp, moov(videoTrack(1)), mdat(64)));
     expect(await readMp4Timing("https://files.example/d.mp4")).toBeUndefined();
+  });
+});
+
+describe("where an MP4's header ends, from the file's first bytes", () => {
+  it("is the end of a moov that opens the file, whole in those bytes or running past them", () => {
+    const m = moov(videoTrack(1), textTrack(2, LINES, "ara"));
+    const file = bytes(ftyp, m, mdat(4096));
+    expect(moovEnd(file)).toBe(ftyp.length + m.length);
+    // Only the file's start is in hand: the box's own size says where it ends.
+    expect(moovEnd(file.subarray(0, ftyp.length + 16))).toBe(ftyp.length + m.length);
+    // A box of nothing before it is stepped over.
+    expect(moovEnd(bytes(ftyp, box("free"), m, mdat(64)))).toBe(ftyp.length + 8 + m.length);
+  });
+
+  it("is unknown for a moov after the media, a file that isn't an MP4, and too little of one", () => {
+    expect(moovEnd(bytes(ftyp, mdat(200_000), moov(videoTrack(1))).subarray(0, 65536))).toBeUndefined();
+    expect(moovEnd(Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4, 5, 6, 7, 8]))).toBeUndefined();
+    expect(moovEnd(new Uint8Array())).toBeUndefined();
+    expect(moovEnd(ftyp.subarray(0, 6))).toBeUndefined();
+  });
+});
+
+describe("an MP4's tracks and length, read from its moov as a probe gives them", () => {
+  /** A track of any kind: its handler, its sample entry, and what else lies in the trak or in the entry. */
+  const track = (id: number, handler: string, entry: string, { language = lang("und"), enabled = true, inTrak = [] as Uint8Array[], inEntry = [] as Array<Uint8Array | number[]> } = {}) =>
+    box(
+      "trak",
+      bytes([0, 0, 0, 0x5c], ascii("tkhd"), [0, 0, 0, enabled ? 1 : 0], u32(0), u32(0), u32(id), new Array(68).fill(0)),
+      ...inTrak,
+      box("mdia", full("mdhd", u32(0), u32(0), u32(1000), u32(0), language, u16(0)), full("hdlr", u32(0), ascii(handler), new Array(13).fill(0)), box("minf", box("stbl", full("stsd", u32(1), box(entry, new Array(28).fill(0), ...inEntry)))))
+    );
+  const inside = (m: Uint8Array) => m.subarray(8);
+  const kind = (value: string) => box("udta", full("kind", ascii("urn:mpeg:dash:role:2011"), [0], ascii(value), [0]));
+
+  it("numbers the tracks as they lie, names each kind and codec, and reads language, default and forced", () => {
+    const m = moov(
+      track(1, "vide", "avc1"),
+      track(2, "soun", "mp4a", { language: lang("jpn"), enabled: false }),
+      track(3, "soun", "ec-3", { language: lang("eng") }),
+      track(4, "sbtl", "tx3g", { language: lang("ara"), enabled: false }),
+      track(5, "sbtl", "tx3g", { language: lang("eng"), enabled: false, inTrak: [kind("forced-subtitle")] })
+    );
+    const probe = probeOfMoov(inside(m), 7_000_000);
+    expect(probe?.streams.map((x) => [x.index, x.codec_type, x.codec_name, x.tags.language, x.disposition.default, x.disposition.forced])).toEqual([
+      [0, "video", "h264", "und", 1, 0],
+      [1, "audio", "aac", "jpn", 0, 0],
+      [2, "audio", "eac3", "eng", 1, 0],
+      [3, "subtitle", "mov_text", "ara", 0, 0],
+      [4, "subtitle", "mov_text", "eng", 0, 1]
+    ]);
+    // 1,400,000 ticks of a thousandth: the length, and the bit rate the size gives over it.
+    expect(probe?.format).toEqual({ duration: "1400", size: "7000000", bit_rate: "40000" });
+  });
+
+  it("takes a text track another track names as its chapters for data, and an mp4a entry for what its esds says", () => {
+    const esds = (type: number) => bytes(u32(0), ascii("esds"), u32(0), [0x03, 0x19, 0, 1, 0, 0x04, 0x11, type], new Array(20).fill(0));
+    const m = moov(track(1, "vide", "hvc1", { inTrak: [box("tref", box("chap", u32(3)))] }), track(2, "soun", "mp4a", { inEntry: [esds(0x6b)] }), track(3, "text", "text", { language: u16(0) }), track(4, "soun", "mp4a", { inEntry: [esds(0x40)] }));
+    expect(probeOfMoov(inside(m))?.streams.map((x) => [x.codec_type, x.codec_name, x.tags.language])).toEqual([
+      ["video", "hevc", "und"],
+      ["audio", "mp3", "und"],
+      // The old QuickTime number for English.
+      ["data", "bin_data", "eng"],
+      ["audio", "aac", "und"]
+    ]);
+  });
+
+  it("leaves to the other reader a fragmented file, one with no length or no picture or sound, and a language number it doesn't read", () => {
+    expect(probeOfMoov(inside(box("moov", full("mvhd", u32(0), u32(0), u32(1000), u32(1000), new Array(80).fill(0)), box("mvex"), track(1, "vide", "avc1"))))).toBeUndefined();
+    expect(probeOfMoov(inside(box("moov", full("mvhd", u32(0), u32(0), u32(1000), u32(0), new Array(80).fill(0)), track(1, "vide", "avc1"))))).toBeUndefined();
+    expect(probeOfMoov(inside(moov(track(1, "sbtl", "tx3g"))))).toBeUndefined();
+    expect(probeOfMoov(inside(moov(track(1, "vide", "avc1"), track(2, "soun", "mp4a", { language: u16(200) }))))).toBeUndefined();
+    expect(probeOfMoov(inside(box("moov", track(1, "vide", "avc1"))))).toBeUndefined();
+  });
+
+  it("reads a file's moov once for every reader that asks", async () => {
+    const file = bytes(ftyp, mdat(100_000), moov(videoTrack(1), textTrack(2, LINES, "eng")));
+    let asked = 0;
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      asked++;
+      const m = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get("range") ?? "");
+      const from = Number(m?.[1] ?? 0);
+      return new Response(new Uint8Array(file.subarray(from, Math.min(Number(m?.[2] ?? file.length - 1), file.length - 1) + 1)), { status: 206 });
+    });
+    const first = await readMoov("https://files.example/shared.mp4", 5000);
+    const requests = asked;
+    expect(first?.bytesRead).toBeGreaterThan(0);
+    const again = await readMoov("https://files.example/shared.mp4", 5000);
+    expect(again?.bytesRead).toBe(0);
+    expect(again?.moov).toBe(first?.moov);
+    expect((await readMp4Timing("https://files.example/shared.mp4"))?.lines.get(2)?.length).toBe(LINES.length);
+    expect(asked).toBe(requests);
   });
 });

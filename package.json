@@ -1,6 +1,6 @@
 {
   "name": "bttr-subs",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "description": "Smooth, buttery subtitles, synced better to your file: a self-hosted Stremio subtitle addon for AIOStreams, with English dub captions and other languages.",
   "type": "module",
   "main": "dist/server.js",
@@ -35,10 +35,10 @@
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.6",
-    "tsx": "^4.23.15",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.10"
+    "vitest": "^5.1.2"
   },
   "private": true
 }

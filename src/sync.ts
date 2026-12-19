@@ -22,7 +22,7 @@ import { languageCode, sameLanguage } from "./langcodes.js";
 import { count, noteError, requestContext, scrub } from "./stats.js";
 import { heardSpeech } from "./vad.js";
 import { dialogueLines, forcedByLines, isTextCodec, pictureLines, readMkvTiming, readMkvTracks, sharedHead, type MkvTrack } from "./mkv.js";
-import { readMp4Timing } from "./mp4.js";
+import { moovEnd, probeOfMoov, readMoov, readMp4Timing } from "./mp4.js";
 import { readFileHash } from "./oshash.js";
 import { openAudioWindow, type AudioWindow } from "./audiowindow.js";
 import { hearingTurn, isWatched } from "./turns.js";
@@ -2918,19 +2918,44 @@ async function mkvHeader(url: string): Promise<ProbeJson | undefined> {
  * Duration, the embedded subtitle track to time against (see pickTrack), and the audio track. With
  * the listed size (`listed`, bytes), a link serving something else throws NotTheFile.
  */
+/**
+ * An MP4's header as ffprobe gives it, from mp4.ts's read of its moov: one request for the whole of
+ * it wherever in the file it lies, shared with the text tracks' timing and the audio index, where
+ * ffprobe asks for it 256 KB at a time. Calibration (12 files of 6 titles on a debrid host, moov 1.0
+ * to 2.8 MB, at the file's start in 6 and elsewhere in 6): 140 to 1,020 ms, against ffprobe's 5.7
+ * to 9.0 s in 9 to 13 requests. Undefined for another format and for what that read leaves to ffprobe.
+ */
+async function mp4Header(url: string): Promise<ProbeJson | undefined> {
+  const read = await readMoov(url, MP4_HEADER_TIMEOUT_MS).catch(() => undefined);
+  if (!read) return undefined;
+  if (read.bytesRead) noteRead(read.bytesRead);
+  return probeOfMoov(read.moov, (await sharedHead(url)?.catch(() => undefined))?.size);
+}
+const MP4_HEADER_TIMEOUT_MS = 20000;
+
+/** The header probe's first request: a Matroska or short MP4 header fits in it. */
+const PROBE_FIRST_BYTES = 65536;
+
 async function probe(url: string, listed?: number): Promise<Probe> {
   // The header alone, by bounded range requests: an open-ended one ("bytes=0-") keeps the host sending
   // until ffprobe hangs up, and reading packets past the header adds nothing asked for here.
   // Calibration (over HTTP): the same answer from one 64 KB request on a 3.9 GB Matroska file, against
   // 5 to 7.8 MB sent open-ended; on a remux with 7 picture tracks, in 430 ms against 436 ms.
-  const ask = async (headerOnly: boolean) =>
+  const ask = async (headerOnly: boolean, first = PROBE_FIRST_BYTES) =>
     JSON.parse(
-      await run("ffprobe", [...PROTOCOLS, "-initial_request_size", "65536", "-request_size", "262144", ...(headerOnly ? ["-probesize", "65536", "-analyzeduration", "0"] : []), "-v", "error", "-show_entries", "format=duration,bit_rate,size:stream=index,codec_type,codec_name:stream_tags=language,title:stream_disposition=forced,default", "-of", "json", url], 30000)
+      await run("ffprobe", [...PROTOCOLS, "-initial_request_size", String(first), "-request_size", "262144", ...(headerOnly ? ["-probesize", "65536", "-analyzeduration", "0"] : []), "-v", "error", "-show_entries", "format=duration,bit_rate,size:stream=index,codec_type,codec_name:stream_tags=language,title:stream_disposition=forced,default", "-of", "json", url], 30000)
     ) as ProbeJson;
-  // A Matroska file is read by its own header (mkvHeader), anything else by ffprobe.
+  // A Matroska file is read by its own header (mkvHeader), an MP4 by its moov (mp4Header), anything else by ffprobe.
   const fromMkv = await mkvHeader(url);
   if (fromMkv) count("sync.probeMkv");
-  let json = fromMkv ?? (await ask(true));
+  // An MP4 that opens with its moov keeps its whole header there, megabytes of it for a long file:
+  // asked for in the first request, where requests of 256 KB would each be a round trip to the host.
+  // Calibration (a 24-minute episode on a debrid host, moov 2.38 MB): 10 requests and 7.2 s, against
+  // 2 requests and 2.5 s; the same 2.39 MB read either way.
+  const fromMp4 = fromMkv ? undefined : await mp4Header(url);
+  if (fromMp4) count("sync.probeMp4");
+  const moov = fromMkv || fromMp4 ? undefined : moovEnd((await sharedHead(url)?.catch(() => undefined))?.bytes ?? new Uint8Array());
+  let json = fromMkv ?? fromMp4 ?? (await ask(true, moov ? Math.max(PROBE_FIRST_BYTES, moov + PROBE_FIRST_BYTES) : PROBE_FIRST_BYTES));
   // A format with no stream list in a header (MPEG-TS) shows its streams only once packets are read.
   if (!(json.streams ?? []).some((s) => s.codec_type === "audio" || s.codec_type === "video")) json = await ask(false);
   const ranked = rankTracks(json.streams ?? []);
@@ -3943,10 +3968,14 @@ export function voiceSpots(anchors: Anchor[], duration: number, span: number): n
     .sort((a, b) => a - b);
 }
 
+/** The files whose audio is being read for speech right now: a job stays among extendJobs after it ends, so its being there says nothing. */
+const speechBeingRead = new Set<string>();
+
 function addSpeech(stored: FileAnchors, aiostreamsUrl: string, videoId: string, type: string, filename: string, background = false, froms?: number[]): Promise<FileAnchors | undefined> {
   const jobKey = `${filename}#speech`;
   let job = extendJobs.get(jobKey);
   if (job) return job;
+  speechBeingRead.add(jobKey);
   let done: () => void = () => {};
   const ahead = background ? hearingLine : undefined;
   if (background) hearingLine = new Promise<void>((resolve) => (done = resolve));
@@ -3980,7 +4009,10 @@ function addSpeech(stored: FileAnchors, aiostreamsUrl: string, videoId: string, 
       readFailed(filename, error, "speech: ");
       return undefined;
     })
-    .finally(() => done());
+    .finally(() => {
+      speechBeingRead.delete(jobKey);
+      done();
+    });
   keepJob(jobKey, job);
   return job;
 }
@@ -4242,7 +4274,7 @@ export function trackCheckUnderWay(filename: string): boolean {
  * The file's audio being heard right now, for a check of its track or to time a subtitle by speech:
  * either may show the track to be off its voices (keepWhatIsOnTheVoices).
  */
-const hearingOf = (filename: string) => extendJobs.get(`${filename}#speech`) ?? voiceSpotJobs.get(readingsRef(filename));
+const hearingOf = (filename: string) => (speechBeingRead.has(`${filename}#speech`) ? extendJobs.get(`${filename}#speech`) : undefined) ?? voiceSpotJobs.get(readingsRef(filename));
 export function hearingUnderWay(filename: string): boolean {
   return hearingOf(filename) !== undefined;
 }
@@ -4418,7 +4450,7 @@ export function moreSpeechCost(stored: Pick<FileAnchors, "bitrate">): number {
  * `stepAt`: once MORE_SPOTS are heard, the spots a step speech hints at calls for (stepSpots), heard
  * the same way and at the same cost, once per file (STEP_ROUND).
  */
-function hearMoreSpeech(stored: FileAnchors, aiostreamsUrl: string, videoId: string, type: string, filename: string, stepAt?: number[]): void {
+function hearMoreSpeech(stored: FileAnchors, aiostreamsUrl: string, videoId: string, type: string, filename: string, stepAt?: number[], atOnce = false): void {
   const froms = moreSpeechToHear(stored) ? MORE_SPOTS.map((spot) => Math.round(stored.duration * spot)) : stepAt?.length && stepSpeechToHear(stored) ? stepAt : undefined;
   if (!froms) return;
   if (!backgroundReadFits(moreSpeechCost(stored))) {
@@ -4426,13 +4458,25 @@ function hearMoreSpeech(stored: FileAnchors, aiostreamsUrl: string, videoId: str
     console.log(`sync: ${filename}: more of the audio is left unheard: today's reads are nearly spent`);
     return;
   }
-  const job = readMoreSpeech(stored, aiostreamsUrl, videoId, type, filename, froms, froms === stepAt ? STEP_ROUND : SPEECH_ROUNDS);
+  const job = readMoreSpeech(stored, aiostreamsUrl, videoId, type, filename, froms, froms === stepAt ? STEP_ROUND : SPEECH_ROUNDS, atOnce);
   backgroundJobs.add(job);
   void job.finally(() => backgroundJobs.delete(job));
 }
 
-/** The read behind hearMoreSpeech: kept with the file's readings whole, or not at all (it is tried again later). */
-function readMoreSpeech(stored: FileAnchors, aiostreamsUrl: string, videoId: string, type: string, filename: string, froms: number[], round: number): Promise<FileAnchors | undefined> {
+/** The files whose further spots are being heard right now, with the read: a download of a subtitle nothing has timed yet waits for it (speechBeingHeard). */
+const moreSpeechJobs = new Map<string, Promise<unknown>>();
+
+/** The hearing of a file's further spots under way, if one is: what may time a subtitle its first spots didn't. */
+export function speechBeingHeard(filename: string): Promise<unknown> | undefined {
+  return moreSpeechJobs.get(filename);
+}
+
+/**
+ * The read behind hearMoreSpeech: kept with the file's readings whole, or not at all (it is tried again later).
+ * `atOnce`: the spots are read together, as a file's first five are: for a subtitle nothing has timed
+ * yet, which a download is about to wait for. One at a time otherwise, behind a timing that stands.
+ */
+function readMoreSpeech(stored: FileAnchors, aiostreamsUrl: string, videoId: string, type: string, filename: string, froms: number[], round: number, atOnce = false): Promise<FileAnchors | undefined> {
   const jobKey = `${filename}#more-speech-${round}`;
   let job = extendJobs.get(jobKey);
   if (job) return job;
@@ -4443,15 +4487,17 @@ function readMoreSpeech(stored: FileAnchors, aiostreamsUrl: string, videoId: str
     let failed = 0;
     const turn = await takeHearingTurn(aiostreamsUrl, filename);
     try {
-      for (const from of froms) {
+      const hear = async (from: number) => {
         // A host that refused meanwhile, or the day's limit spent: stop here (ReadsPaused).
         checkReads(url);
         count("sync.windows");
         count("sync.videoSeconds", span / 1000);
         noteRead(windowBytes(stored.bitrate, span));
         const cues = await readSpeechWindow(url, stored.audio as number, from, span).catch(() => (failed++, [] as Cue[]));
-        heard.push({ from, to: from + span, cues });
-      }
+        return { from, to: from + span, cues };
+      };
+      if (atOnce) heard.push(...(await Promise.all(froms.map(hear))));
+      else for (const from of froms) heard.push(await hear(from));
     } finally {
       turn.done();
     }
@@ -4461,10 +4507,15 @@ function readMoreSpeech(stored: FileAnchors, aiostreamsUrl: string, videoId: str
     await writeWhole(anchorsFile(filename), JSON.stringify(result));
     console.log(`sync: ${filename}: heard the audio at ${froms.length} more spots${round === STEP_ROUND ? " for a step" : ""} (${heard.map((w) => `${Math.round(w.from / 1000)}s: ${w.cues.length}`).join(", ")})`);
     return result;
-  })().catch((error) => {
-    readFailed(filename, error, "more speech: ");
-    return undefined;
-  });
+  })()
+    .catch((error) => {
+      readFailed(filename, error, "more speech: ");
+      return undefined;
+    })
+    .finally(() => {
+      if (moreSpeechJobs.get(filename) === job) moreSpeechJobs.delete(filename);
+    });
+  moreSpeechJobs.set(filename, job);
   keepJob(jobKey, job);
   return job;
 }
@@ -6584,7 +6635,7 @@ export function syncCaptions(
         // Timed (or left) by the first five windows of a file with no subtitle track while more of its
         // audio is heard: the same.
         if (done.speechPending && (!now || speechStillToHear(done, now))) {
-          if (now) hearMoreSpeech(now, aiostreamsUrl, videoId, type, filename, done.stepSpots);
+          if (now) hearMoreSpeech(now, aiostreamsUrl, videoId, type, filename, done.stepSpots, done.anchors.length === 0);
           return done;
         }
       }
@@ -6958,7 +7009,8 @@ export function syncCaptions(
       if (!noFit) console.log(`sync: ${filename}: no anchor matched, captions left as they are`);
       const result: SyncResult = { file: source.file, anchors, ...(noFit ? { noFit } : {}), filename, source: path.basename(source.file), ...pending, ...marks };
       if (!standInFor(filename)) await writeWhole(meta, JSON.stringify(result));
-      if (speechPending) hearMoreSpeech(stored, aiostreamsUrl, videoId, type, filename, stepAt);
+      // Nothing timed it: the further spots are read together, for the download that waits on them.
+      if (speechPending) hearMoreSpeech(stored, aiostreamsUrl, videoId, type, filename, stepAt, true);
       return result;
     }
     // A translation takes its timing from where the file's own lines start, where they were read

@@ -13,7 +13,7 @@ import { trackOffBefore } from "./offtracks.js";
 import { fetchUntil, getCachedSubtitleFile, isDownloaded, knownMissing, listedPackHolds, storedSubtitleExt } from "./downloads.js";
 import { compareRanked, episodeOnScreen, filterAndRankDubtitles } from "./matching.js";
 import { LATE_ALTERNATES, lateAlternates, noteLateAlternates } from "./lateAlternates.js";
-import { CLOSE_NEAR, CLOSER_AT_ONCE, CLOSER_TRIES, LOOSE_NEAR, closerOf, closerSearch, closerThan, noteWon, wonBefore, type Closer } from "./closer.js";
+import { CLOSE_NEAR, CLOSER_AT_ONCE, CLOSER_TRIES, LOOSE_NEAR, closerOf, closerOnceHeard, closerSearch, closerThan, noteWon, wonBefore, type Closer } from "./closer.js";
 import { baseLanguage, filedUnder, forVariant, languageLabel, otherKind } from "./variants.js";
 import { addonSubtitles, OFFICIAL_OPENSUBTITLES, openSubtitles, openSubtitlesByHash, openSubtitlesOwnSearchOn, refOf, subdlSubtitles, withHashMatches, withoutCopies } from "./sources.js";
 import type { SourceKeys } from "./downloads.js";
@@ -48,7 +48,7 @@ import { noteViewer, viewerAddress } from "./viewers.js";
 import { appPlaying } from "./aiostreamsJellyfin.js";
 import { jellyfinToken } from "./aiostreamsAccount.js";
 import { TRACK_CHECK } from "./trackcheck.js";
-import { NEAR_MS, animeEpisodeId, animeShowIds, trackCheckUnderWay, hearingUnderWay, hearingEnded, voicedLinesAt, fileFoundIn, readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
+import { NEAR_MS, speechBeingHeard, animeEpisodeId, animeShowIds, trackCheckUnderWay, hearingUnderWay, hearingEnded, voicedLinesAt, fileFoundIn, readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
 import { type ActivityDetail, amendActivity, sourceGaveNoAnswer, listedRelease, clearActivity, clearErrors, clearLinkActivity, clearLinkErrors, undoClearActivity, undoClearErrors, undoClearLinkActivity, undoClearLinkErrors, count, downloadsToday, noteActivity, noteError, noteLinkKeys, noteLinkLabel, requestContext, scrub, setLinkLabel, statsView } from "./stats.js";
 import { serveUi, SOURCE_ICONS, webManifest } from "./ui.js";
 import { diagnosticsText } from "./diagnostics.js";
@@ -182,6 +182,11 @@ const PICTURES_LIST_KEPT_S = 60;
 /** The longest a download waits for a search for a closer subtitle to end (closer.ts), and the time it leaves for its own work. */
 const CLOSER_WAIT_MS = 5500;
 const CLOSER_LEAVE_MS = 2500;
+/**
+ * The time a download keeps for itself when it waits for more of a file's audio to time a subtitle
+ * nothing has timed yet. Calibration (a file with no subtitle track, ten spots heard): timed again in 90 ms.
+ */
+const UNTIMED_LEAVE_MS = 500;
 /** How long a list waits for that search: long enough for one whose every try is kept, no longer. */
 const CLOSER_LIST_WAIT_MS = 300;
 /**
@@ -1955,13 +1960,16 @@ function addonRoutes(): express.Router {
         // How closely a subtitle sits is measured on the file's track. While the file's audio is
         // heard, which may show that track to be off its voices, a closer one waits for the hearing
         // as a download waits for a check of the track (TRACK_CHECK.downloadWaitMs), and one measured
-        // on a track shown to be off them is dropped.
+        // on a track shown to be off them is dropped. A hearing that outlasts the wait leaves the
+        // track unjudged: the listed subtitle goes out, not one picked by a measure still in doubt.
         const measuredAnew = () => voicedLinesAt(fileName);
-        let closer = await closerThan(profile.prefix, asked("vid"), lang0, fileName, ref, Math.min(CLOSER_WAIT_MS, deadline - Date.now() - CLOSER_LEAVE_MS), measuredAnew);
-        if (closer && closer.ref !== ref && hearingUnderWay(fileName)) {
-          const ended = await hearingEnded(fileName, Math.min(TRACK_CHECK.downloadWaitMs, deadline - Date.now() - CLOSER_LEAVE_MS));
-          if (ended) closer = await closerThan(profile.prefix, asked("vid"), lang0, fileName, ref, 0, measuredAnew);
-        }
+        const found = await closerThan(profile.prefix, asked("vid"), lang0, fileName, ref, Math.min(CLOSER_WAIT_MS, deadline - Date.now() - CLOSER_LEAVE_MS), measuredAnew);
+        const closer = await closerOnceHeard(
+          found && found.ref !== ref ? found : undefined,
+          hearingUnderWay(fileName),
+          () => hearingEnded(fileName, Math.min(TRACK_CHECK.downloadWaitMs, deadline - Date.now() - CLOSER_LEAVE_MS)),
+          () => closerThan(profile.prefix, asked("vid"), lang0, fileName, ref, 0, measuredAnew)
+        );
         if (closer && closer.ref !== ref) {
           console.log(`download ${ref}: ${closer.ref} sits closer on the file (${Math.round(closer.near * 100)}% of its lines); it is the one sent`);
           count("downloads.closer");
@@ -2228,6 +2236,15 @@ function addonRoutes(): express.Router {
                 count("downloads.voicesWaited");
                 synced = voiced;
               }
+            } else if (synced.speechPending && synced.anchors.length === 0) {
+              // A file with no subtitle track whose first spots of speech timed nothing, while its
+              // further spots are heard: as it stands the subtitle is untimed, so the hearing is waited
+              // for as far as the budget goes, and it goes out as the ten spots time it.
+              const heard = await syncedByVoices(key, async () => fetched, aio, vid, type, file, lang, deadline - Date.now() - UNTIMED_LEAVE_MS, speechBeingHeard(file));
+              if (heard) {
+                count("downloads.speechWaited");
+                synced = heard;
+              }
             }
             served = synced.file;
             outcome = synced.anchors.length > 0 ? (synced.bySpeech ? "synced (audio)" : "synced") : "couldn't sync";
@@ -2236,7 +2253,8 @@ function addonRoutes(): express.Router {
             // Dub captions timed by the track while the English audio is heard in the background: the
             // next request gets them timed by the voices, so a player mustn't keep this answer. The
             // same for a file with no subtitle track while more of its audio is heard.
-            if (synced.voicesPending || synced.speechPending || synced.trackCheckPending) final = false;
+            // And any subtitle the track timed while the file's audio is being heard: what is heard may time it otherwise.
+            if (synced.voicesPending || synced.speechPending || synced.trackCheckPending || hearingUnderWay(file)) final = false;
           }
         }
         // Timed only by speech: an alternate that fits the file's subtitles is sent instead, if one does

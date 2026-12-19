@@ -2,6 +2,13 @@
 
 Each version is a tag (`v1.0.0`) with an image on GitHub's registry (`ghcr.io/jager-gg/bttrsubs:1.0.0`, `:1.0`, `:1` and `:latest`). Versions follow [semantic versioning](https://semver.org): a major version can need a step when upgrading, and its section says which.
 
+## [1.6.5]
+
+- **Smaller image:** ffmpeg and ffprobe are now built with only what BttrSubs uses. The image is about 300 MB smaller. Contributed by oOflyeyesOo.
+- **Files with no subtitles of their own:** these are timed by their audio, and the first subtitle you load now waits a few seconds for that instead of arriving untimed.
+- **MP4 files:** their header is read once, in one request, where it used to take ten or more. First plays start their sync several seconds sooner.
+- **Sync:** on a file whose own subtitles are off its audio, the listed subtitle is no longer replaced by another one that follows those subtitles.
+
 ## [1.6.4]
 
 Signs and songs arrive on the first play, songs can keep their own fonts, and several sync fixes. Nothing to do when upgrading.
