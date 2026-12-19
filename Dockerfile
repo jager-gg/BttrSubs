@@ -21,11 +21,35 @@ RUN arch="$(node -p process.arch)" && cd node_modules/onnxruntime-node/bin/napi-
   && find . -mindepth 1 -maxdepth 1 -type d ! -name linux -exec rm -rf {} + \
   && find linux -mindepth 1 -maxdepth 1 -type d ! -name "$arch" -exec rm -rf {} +
 
+FROM debian:bookworm-slim AS ffbuild
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential nasm libssl-dev zlib1g-dev libzstd-dev curl xz-utils pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+ADD https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz /tmp/ff.tar.xz
+RUN echo "464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c  /tmp/ff.tar.xz" | sha256sum -c - \
+    && tar -xJf /tmp/ff.tar.xz -C /tmp && cd /tmp/ffmpeg-8.1.2 && \
+    ./configure --prefix=/slim \
+      --disable-everything --enable-small --disable-doc --disable-ffplay --disable-debug \
+      --enable-network --enable-openssl --disable-autodetect --enable-zlib \
+      --enable-protocol=http,https,tcp,tls,crypto,pipe,file,udp \
+      --enable-demuxer=matroska,mov,avi,mpegts,mpegps,asf,flv,aac,ac3,eac3,dts,dtshd,truehd,flac,ogg,wav,mp3 \
+      --enable-decoder=aac,ac3,eac3,dca,truehd,mlp,flac,opus,vorbis,mp3,pcm_s16le,pcm_s24le,pcm_f32le,ass,ssa,subrip,webvtt,movtext,text,mp2,mp1,alac,pcm_s16be,pcm_s24be,pcm_s32le,pcm_s32be,pcm_u8,pcm_bluray,pcm_dvd,wmav2,pgssub,dvdsub,dvbsub,h264,hevc,av1,vp9,vp8,mpeg2video,mpeg1video,mpeg4,vc1 \
+      --enable-parser=aac,aac_latm,ac3,dca,mlp,mpegaudio,opus,vorbis,flac,h264,hevc,av1,vp9,vp8,mpeg4video,mpegvideo,vc1,dvdsub,dvbsub \
+      --enable-filter=atrim,aresample,aformat,anull,null \
+      --enable-muxer=ass,pcm_s16le,null,wav \
+      --enable-encoder=ass,pcm_s16le \
+      --enable-bsf=null,aac_adtstoasc \
+      --extra-ldflags=-static --extra-libs="-lz -lzstd" \
+    && make -j"$(nproc)" && make install \
+    && /slim/bin/ffmpeg -hide_banner -muxers 2>/dev/null | grep -qw s16le \
+    && /slim/bin/ffmpeg -hide_banner -muxers 2>/dev/null | grep -qw ass \
+    && /slim/bin/ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw ass
+
 FROM node:22-bookworm-slim
 # ffmpeg/ffprobe read the anchor windows of the playing file. The header probe's bounded range requests
-# (-initial_request_size) need FFmpeg 8, which Debian doesn't package, so a static build is copied in;
-# its HTTPS reads check certificates against the system's store.
-COPY --from=mwader/static-ffmpeg:8.1.2 /ffmpeg /ffprobe /usr/local/bin/
+# (-initial_request_size) need FFmpeg 8.1, which Debian doesn't package, so the ffbuild stage above compiles
+# a slim static pair (~10MB a binary) whitelisted to those uses; HTTPS checks the system's certificate store.
+COPY --from=ffbuild /slim/bin/ffmpeg /slim/bin/ffprobe /usr/local/bin/
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production PORT=7000 CACHE_DIR=cache
