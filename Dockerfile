@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS build
+FROM node:25-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -45,7 +45,7 @@ RUN echo "464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c  /tmp
     && /slim/bin/ffmpeg -hide_banner -muxers 2>/dev/null | grep -qw ass \
     && /slim/bin/ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw ass
 
-FROM node:22-bookworm-slim
+FROM node:25-bookworm-slim
 # ffmpeg/ffprobe read the anchor windows of the playing file. The header probe's bounded range requests
 # (-initial_request_size) need FFmpeg 8.1, which Debian doesn't package, so the ffbuild stage above compiles
 # a slim static pair (~10MB a binary) whitelisted to those uses; HTTPS checks the system's certificate store.
