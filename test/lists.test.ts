@@ -37,6 +37,10 @@ beforeAll(async () => {
   stats = await import("../src/stats.js");
   // The stand-in Anime Tosho doesn't block: unpaced.
   (await import("../src/animetosho.js")).feedPace.everyMs = 0;
+  // Nor do the stand-ins for the other release sources. This file asks them more often in a minute
+  // than their pace allows, and a request that then waits a few seconds for its turn makes a list
+  // answer as if a site were slow; so would one waiting behind a stand-in that never answers.
+  for (const pace of [(await import("../src/aninzb.js")).aninzbPace, (await import("../src/tsukihime.js")).tsukihimePace]) Object.assign(pace, { perMinute: 1_000_000, inFlight: 1_000_000 });
   cacheKey = (await import("../src/cache.js")).cacheKey;
   const { createApp } = await import("../src/app.js");
   const server = createApp().listen(0);
