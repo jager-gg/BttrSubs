@@ -12,7 +12,10 @@
  *   there);
  * - one whose default season is a number is that season, from its episode offset on; entries that share
  *   a season split it at their offsets, or by ranges of their own;
- * - one whose default season is "0" holds specials and films, never a regular episode.
+ * - one whose default season is "0" holds specials and films, never a regular episode;
+ * - a mapping that pairs episodes one by one (";1-26;2-28;": the entry's episode, then TVDB's) places
+ *   exactly those, in the TVDB season it names, before any of the rules above: this is how a film or
+ *   an OVA that TVDB files among a show's specials is tied to its own entry.
  * A reading is taken only when it leads back to the same TVDB episode: an entry that places an episode
  * twice, or one that can't place it back, gives nothing rather than a guess.
  *
@@ -39,6 +42,8 @@ interface Mapping {
   start?: number;
   end?: number;
   offset: number;
+  /** Episodes paired one by one: the entry's own number, and the TVDB episodes it is ("1-5+6" is two). One with no TVDB episode ("1-0") is left out. */
+  pairs?: Array<{ own: number; tvdb: number[] }>;
 }
 interface Entry {
   anidbId: number;
@@ -53,6 +58,8 @@ export interface AnimeLists {
   byAnidb: Map<number, Entry>;
   tvdbOfImdb: Map<string, number>;
   kitsuOfAnidb: Map<number, number>;
+  /** The IMDb ids each AniDB entry is filed under: a film's own, where it has one. */
+  imdbOfAnidb: Map<number, string[]>;
   /** Every Kitsu entry the lists file under an IMDb id, a film's among them: the whole of a show's entries (ids.ts, seasonMap). */
   kitsuOfImdb: Map<string, Array<{ kitsuId: number; film: boolean }>>;
   /** The other ids a Kitsu entry is known by, each as a catalog writes its show id ("tt0000100", "mal:1000", "tvdb:2000"). */
@@ -71,9 +78,12 @@ export function readXml(xml: string): Pick<AnimeLists, "byTvdb" | "byAnidb"> {
     const anidbId = number(a.anidbid);
     const tvdbId = number(a.tvdbid);
     if (!anidbId || !tvdbId || !a.defaulttvdbseason) continue;
-    const mappings = [...body.matchAll(/<mapping\s([^>]*?)(?:\/>|>[^<]*<\/mapping>)/g)].map(([, m]) => {
+    const mappings = [...body.matchAll(/<mapping\s([^>]*?)(?:\/>|>([^<]*)<\/mapping>)/g)].map(([, m, text = ""]): Mapping => {
       const b = attributes(m);
-      return { anidbSeason: number(b.anidbseason) ?? 1, tvdbSeason: number(b.tvdbseason), start: number(b.start), end: number(b.end), offset: number(b.offset) ?? 0 };
+      const pairs = [...text.matchAll(/(\d+)-(\d+(?:\+\d+)*)/g)]
+        .map(([, own, tvdb]) => ({ own: Number(own), tvdb: tvdb.split("+").map(Number).filter((n) => n > 0) }))
+        .filter((pair) => pair.own > 0 && pair.tvdb.length > 0);
+      return { anidbSeason: number(b.anidbseason) ?? 1, tvdbSeason: number(b.tvdbseason), start: number(b.start), end: number(b.end), offset: number(b.offset) ?? 0, ...(pairs.length ? { pairs } : {}) };
     });
     const entry: Entry = { anidbId, tvdbId, season: a.defaulttvdbseason, offset: number(a.episodeoffset) ?? 0, mappings };
     byAnidb.set(anidbId, entry);
@@ -87,13 +97,15 @@ export function readXml(xml: string): Pick<AnimeLists, "byTvdb" | "byAnidb"> {
  * entry's Kitsu id, and every Kitsu entry filed under an IMDb id. A film or an entry of no kind that
  * names the IMDb id first doesn't hide the series.
  */
-export function readJson(json: string): Pick<AnimeLists, "tvdbOfImdb" | "kitsuOfAnidb" | "kitsuOfImdb" | "showIdsOfKitsu"> {
+export function readJson(json: string): Pick<AnimeLists, "tvdbOfImdb" | "kitsuOfAnidb" | "imdbOfAnidb" | "kitsuOfImdb" | "showIdsOfKitsu"> {
   const tvdbOfImdb = new Map<string, number>();
   const kitsuOfAnidb = new Map<number, number>();
+  const imdbOfAnidb = new Map<number, string[]>();
   const kitsuOfImdb = new Map<string, Array<{ kitsuId: number; film: boolean }>>();
   const showIdsOfKitsu = new Map<number, string[]>();
   for (const item of JSON.parse(json) as Array<{ type?: string; anidb_id?: number; kitsu_id?: number; tvdb_id?: number; imdb_id?: string | string[]; mal_id?: number; anilist_id?: number; simkl_id?: number; themoviedb_id?: number | { tv?: number } }>) {
     if (item.anidb_id && item.kitsu_id) kitsuOfAnidb.set(item.anidb_id, item.kitsu_id);
+    if (item.anidb_id) imdbOfAnidb.set(item.anidb_id, [item.imdb_id ?? []].flat().filter((id) => /^tt\d+$/.test(String(id))));
     if (item.kitsu_id) {
       const tmdb = typeof item.themoviedb_id === "number" ? item.themoviedb_id : item.themoviedb_id?.tv;
       const known: Array<[string, unknown]> = [["mal", item.mal_id], ["anilist", item.anilist_id], ["anidb", item.anidb_id], ["tvdb", item.tvdb_id], ["tmdb", tmdb], ["simkl", item.simkl_id]];
@@ -111,7 +123,7 @@ export function readJson(json: string): Pick<AnimeLists, "tvdbOfImdb" | "kitsuOf
       if (imdb && !tvdbOfImdb.has(imdb)) tvdbOfImdb.set(imdb, item.tvdb_id);
     }
   }
-  return { tvdbOfImdb, kitsuOfAnidb, kitsuOfImdb, showIdsOfKitsu };
+  return { tvdbOfImdb, kitsuOfAnidb, imdbOfAnidb, kitsuOfImdb, showIdsOfKitsu };
 }
 
 /** Entries that hold the same TVDB season of one show, the earliest first. */
@@ -124,8 +136,15 @@ function runRanges(entry: Entry): { ranges: Mapping[]; first: number; ownSeasonO
   return { ranges, first: Math.min(...ranges.map((m) => m.start!)), ownSeasonOne: ranges.some((m) => m.tvdbSeason === 1) };
 }
 
-/** The AniDB entry and episode a TVDB episode is, by the list's first entry that places it. */
+/** The AniDB entry and episode a TVDB episode is: the entry that pairs it one by one, else the list's first entry that places it. */
 function toAnidb(lists: AnimeLists, tvdbId: number, season: number, episode: number): { entry: Entry; anidbSeason: number; episode: number } | undefined {
+  for (const entry of lists.byTvdb.get(tvdbId) ?? []) {
+    for (const m of entry.mappings) {
+      if (m.tvdbSeason !== season) continue;
+      const pair = m.pairs?.find((p) => p.tvdb.includes(episode));
+      if (pair) return { entry, anidbSeason: m.anidbSeason, episode: pair.own };
+    }
+  }
   for (const entry of lists.byTvdb.get(tvdbId) ?? []) {
     if (entry.season === "a") {
       for (const m of entry.mappings) {
@@ -152,7 +171,13 @@ function toAnidb(lists: AnimeLists, tvdbId: number, season: number, episode: num
 }
 
 /** The TVDB season and episode an AniDB entry's regular episode is (the way back of toAnidb). */
-function toTvdb(lists: AnimeLists, entry: Entry, episode: number): { tvdbId: number; season: number; episode: number } | undefined {
+function toTvdb(lists: AnimeLists, entry: Entry, episode: number, at?: number): { tvdbId: number; season: number; episode: number } | undefined {
+  for (const m of entry.mappings) {
+    if (m.anidbSeason !== 1 || m.tvdbSeason === undefined) continue;
+    const pair = m.pairs?.find((p) => p.own === episode);
+    // An episode that is two of TVDB's leads back to either: the one asked about, when it is among them.
+    if (pair) return { tvdbId: entry.tvdbId, season: m.tvdbSeason, episode: at !== undefined && pair.tvdb.includes(at) ? at : pair.tvdb[0] };
+  }
   if (entry.season === "a") {
     for (const m of entry.mappings) {
       if (m.anidbSeason !== 1 || m.tvdbSeason === undefined || m.start === undefined) continue;
@@ -183,7 +208,7 @@ export function placeEpisode(lists: AnimeLists, imdbId: string, season: number, 
   if (!tvdbId) return undefined;
   const found = toAnidb(lists, tvdbId, season, episode);
   if (!found || found.anidbSeason !== 1) return undefined;
-  const back = toTvdb(lists, found.entry, found.episode);
+  const back = toTvdb(lists, found.entry, found.episode, episode);
   if (!back || back.tvdbId !== tvdbId || back.season !== season || back.episode !== episode) return undefined;
   return { anidbId: found.entry.anidbId, episode: found.episode, kitsuId: lists.kitsuOfAnidb.get(found.entry.anidbId), run: found.entry.season === "a" };
 }
@@ -293,6 +318,20 @@ export async function placesOfKitsu(kitsuId: number, episode: number): Promise<s
     if (at) out.push(`${imdbId}:${at[0]}:${at[1]}`);
   }
   return out;
+}
+
+/**
+ * The title of its own that a show's special is: a film or an OVA that TVDB files among the show's
+ * specials has its own AniDB entry, and that entry often its own IMDb id, under which the subtitle
+ * sites keep the film's subtitles. Undefined for an episode the lists don't place, an entry filed
+ * under the show's id alone, and one filed under several (two films in one entry: which is unknown).
+ */
+export async function ownTitleOf(request: { imdbId?: string; season?: number; episode?: number }): Promise<string | undefined> {
+  if (!request.imdbId || request.season !== 0 || !request.episode) return undefined;
+  const lists = await animeLists();
+  const placed = lists && placeEpisode(lists, request.imdbId, 0, request.episode);
+  const own = placed ? (lists.imdbOfAnidb.get(placed.anidbId) ?? []).filter((id) => id !== request.imdbId) : [];
+  return own.length === 1 ? own[0] : undefined;
 }
 
 /** Reads the lists at start, so the first anime asked for doesn't wait for them. */

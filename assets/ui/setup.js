@@ -85,12 +85,13 @@
     ["allowMachine", "Machine and AI translations", "On: they can be picked too. Off leaves them out completely."],
     ["hideUnsynced", "Only subtitles that sync", "On: a subtitle that can't be synced to your file is left out, instead of listed as not synced. One still being checked when the list goes out stays listed. When the file itself can't be read, nothing is listed."],
     ["keepAss", "Keep the subtitle's own styling", "Some subtitles carry their own fonts, colours and positions. On: they keep them, once the subtitle has been fetched, before your file's style or a style below. Off: they are sent as plain text, in your file's style or a style below when one applies."],
+    ["dropAds", "Remove ads and credits", "On: lines with a web address, lines that credit who made the subtitle, and watermarks are taken out of the text. The timing stays the same."],
     ["dropSounds", "Remove sound descriptions", "On: [door creaks], (laughs), sung ♪ lines and speaker names like JOHN: are taken out of the text, and Mary: too in captions that name every speaker. The timing stays the same."],
     ["signs", "Signs & songs with English Dub", "Anime only, and only with English Dub picked. On: the on-screen text and song lines a fan release typesets are shown with English Dub, timed to your file. They come from Anime Tosho, also when that source is off. Your player needs to show ASS subtitles."],
     ["songFonts", "Songs in their own fonts", "With Signs & songs on. On: a song's letters are drawn in the font its release made them for, sent inside the subtitle. For players that show fonts sent with a subtitle; on other players a song's letters overlap. Off: songs are set in a font every player has."],
     ["ownStyle", "Use your file's subtitle style", "On: subtitles take the font, size and colours of the subtitles inside your file, when it has styled ones, in place of your style's look below. A subtitle that keeps its own styling (above) keeps it. A font without the letters of a language falls back to your player's own. Off: your style below, or the plain look."]
   ];
-  const STYLE = new Set(["keepAss", "dropSounds", "signs", "songFonts", "ownStyle"]);
+  const STYLE = new Set(["keepAss", "dropAds", "dropSounds", "signs", "songFonts", "ownStyle"]);
   const HI = { include: "Hearing-impaired included", exclude: "No hearing-impaired", only: "Hearing-impaired only" };
   const MOODS = { intro: "beam", sync: "grin", sources: "half", languages: "beam", filters: "grin", style: "beam", finish: "half", done: "beam" };
 
@@ -109,7 +110,7 @@
     removeAddons: [],
     langs: C ? C.languages.filter((l) => LANGS.some(([v]) => v === l)) : ["English"],
     other: C ? C.languages.filter((l) => !LANGS.some(([v]) => v === l)).join(", ") : "",
-    flt: Object.fromEntries(FILTERS.map(([k]) => [k, C ? C[k] : k === "skipEmbedded" || k === "keepAss"])),
+    flt: Object.fromEntries(FILTERS.map(([k]) => [k, C ? C[k] : k === "skipEmbedded" || k === "keepAss" || k === "dropAds"])),
     hi: C?.hearingImpaired ?? "include",
     // Subtitles a language lists: the configuration's, never more than this server allows.
     per: C?.perLanguage ?? 1,
@@ -310,6 +311,7 @@
     hideUnsynced: st.flt.hideUnsynced,
     keepAss: st.flt.keepAss,
     dropSounds: st.flt.dropSounds,
+    keepAds: !st.flt.dropAds,
     signs: st.flt.signs,
     songFonts: st.flt.signs && st.flt.songFonts,
     ownStyle: st.flt.ownStyle,
@@ -345,7 +347,7 @@
     sources: () => `${sourceCount()} ${sourceCount() === 1 ? "source" : "sources"}${addonCount() ? ", addons included" : ""}`,
     languages: () => { const l = langList().map(shownLang); return l.length ? andList(l.slice(0, 3)) + (l.length > 3 ? ` +${l.length - 3}` : "") : "None picked"; },
     filters: () => [st.flt.allowMachine ? "Machine translations allowed" : "No machine translations", HI[st.hi], st.flt.hideUnsynced ? "Synced only" : "", st.flt.readPictures ? "Picture subtitles read" : "", st.flt.verifyTrack ? "File's subtitles checked by audio" : "", st.flt.skipEmbedded ? (st.flt.textEmbeddedOnly ? "Picture subtitles not counted" : "") : "The file's languages listed too", perOf() > 1 ? `${perOf()} per language` : ""].filter(Boolean).join(" · "),
-    style: () => [st.flt.keepAss ? "Own styling kept" : "Plain text", st.flt.dropSounds ? "No sound descriptions" : "", st.flt.signs ? (st.flt.songFonts ? "Signs & songs, own fonts" : "Signs & songs") : "", st.flt.ownStyle ? "File's style" : "", st.styles.length ? `${st.styles.length} ${st.styles.length === 1 ? "style" : "styles"}` : "", styleLeftOver() ? "a picked look isn't added" : ""].filter(Boolean).join(" · "),
+    style: () => [st.flt.keepAss ? "Own styling kept" : "Plain text", st.flt.dropAds ? "" : "Ads and credits kept", st.flt.dropSounds ? "No sound descriptions" : "", st.flt.signs ? (st.flt.songFonts ? "Signs & songs, own fonts" : "Signs & songs") : "", st.flt.ownStyle ? "File's style" : "", st.styles.length ? `${st.styles.length} ${st.styles.length === 1 ? "style" : "styles"}` : "", styleLeftOver() ? "a picked look isn't added" : ""].filter(Boolean).join(" · "),
     finish: () => (st.url ? (st.inPlace ? "Saved" : "Created") : missingStep() ? `Waits for ${STEPS.find(([id]) => id === missingStep())[1]}` : editing ? "Ready to save" : "Ready to create")
   };
   const stateOf = (id, i) => {

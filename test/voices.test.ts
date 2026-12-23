@@ -333,3 +333,73 @@ describe("what a background read may spend", () => {
     }
   });
 });
+
+describe("dub captions that only a tied timing holds, put in the stretches their voices back", () => {
+  // Lines every 6 s, a 26 s pause before line 80; the file plays them 3 s later up to the pause and 4 s later after it.
+  const lines: Cue[] = Array.from({ length: 200 }, (_, i) => ({ start: 10_000 + i * 6000 + (i >= 80 ? 20_000 : 0), end: 12_000 + i * 6000 + (i >= 80 ? 20_000 : 0), text: `line ${i}` }));
+  const shiftOf = (i: number) => (i < 80 ? 3000 : 4000);
+  /** The voices of the lines that play inside a spot, each starting 120 ms after its line shows. */
+  const spot = (from: number, to: number, most = Infinity) => ({
+    from,
+    to,
+    cues: [],
+    speech: lines.flatMap((c, i): Cue[] => (c.start + shiftOf(i) >= from && c.start + shiftOf(i) + 1620 <= to ? [{ start: c.start + shiftOf(i) + 120, end: c.start + shiftOf(i) + 1620 }] : [])).slice(0, most)
+  });
+  const file = (spots: Array<ReturnType<typeof spot>>, extra: Partial<FileAnchors> = {}) => ({ filename: "Show.S01E01.mkv", duration: 1_300_000, track: 2, windows: spots, speechBy: "silero", audioLang: "eng", ...extra }) as unknown as FileAnchors;
+  // The windows' tied fits: a wobble around +3 s, the step to +4 s four windows early, one window far off.
+  const offsets = [2900, 3100, 2950, 3050, 4000, 4000, 4000, 4000, 4000, 4600, 4000, 4000, 4000];
+  const tied = offsets.map((offset, n) => ({ from: 60_000 + n * 60_000, to: 100_000 + n * 60_000, offset, score: 1 }));
+  const heard = [spot(200_000, 240_000), spot(530_000, 570_000, 2), spot(800_000, 840_000)];
+
+  it("takes each stretch's shift from the spots that back it, and changes at the longest pause between them", () => {
+    const got = sync.voicedStretches(file(heard), lines, tied);
+    expect(got?.shifts).toEqual([3000, 4000]);
+    // The change is where the captions pause (line 80, at 510 s as written, 514 s in the file), not where the windows' fits put it.
+    expect(got?.anchors.map((a) => a.offset)).toEqual([3000, 3000, 3000, 3000, 3000, 3000, 3000, 3000, 4000, 4000, 4000, 4000, 4000]);
+    expect(got?.anchors.map((a) => a.stepAt)).toEqual([...Array(8).fill(undefined), lines[80].start, ...Array(4).fill(undefined)]);
+  });
+
+  it("leaves the tied timing as it is with one backing spot, one candidate, or voices that aren't the dub's", () => {
+    // A spot with two voice starts says nothing: one backing spot is left.
+    expect(sync.voicedStretches(file([heard[0], heard[1]]), lines, tied)).toBeUndefined();
+    expect(sync.voicedStretches(file(heard), lines, tied.map((a) => ({ ...a, offset: 3000 })))).toBeUndefined();
+    expect(sync.voicedStretches(file(heard, { audioLang: "jpn" }), lines, tied)).toBeUndefined();
+    expect(sync.voicedStretches(file(heard, { speechBy: undefined }), lines, tied)).toBeUndefined();
+  });
+
+  it("keeps a window far from the backed shift where no spot was heard past it", () => {
+    // Past the last heard spot (840 s) a window 700 ms off its stretch stays; within reach of it, it joins.
+    const after = [...tied, { from: 900_000, to: 940_000, offset: 4700, score: 1 }, { from: 960_000, to: 1_000_000, offset: 4450, score: 1 }];
+    expect(sync.voicedStretches(file(heard), lines, after)?.anchors.slice(-2).map((a) => a.offset)).toEqual([4700, 4000]);
+  });
+
+  it("changes where the captions' long pauses say, held against the pauses of a track read whole", () => {
+    // Lines every 6 s with three longer pauses between the heard spots: 8 s before line 50, 9 s before
+    // line 70 and 14 s before line 90. The file plays them 3 s later up to line 70 and 4 s later from it.
+    const extra = (i: number) => (i >= 50 ? 4000 : 0) + (i >= 70 ? 5000 : 0) + (i >= 90 ? 10_000 : 0);
+    const said: Cue[] = Array.from({ length: 200 }, (_, i) => ({ start: 10_000 + i * 6000 + extra(i), end: 12_000 + i * 6000 + extra(i) }));
+    const plays = (i: number) => (i < 70 ? 3000 : 4000);
+    const voices = (from: number, to: number) => ({
+      from,
+      to,
+      cues: [],
+      speech: said.flatMap((c, i): Cue[] => (c.start + plays(i) >= from && c.start + plays(i) + 1620 <= to ? [{ start: c.start + plays(i) + 120, end: c.start + plays(i) + 1620 }] : []))
+    });
+    // The track's own lines are spoken when the captions' are.
+    const track = { from: 0, to: 1_300_000, cues: said.map((c, i) => ({ start: c.start + plays(i), end: c.end + plays(i) })) };
+    const spots = [voices(200_000, 240_000), voices(800_000, 840_000)];
+    // The pause before line 50 fits the track at +3 s only and the one before line 90 at +4 s only: the change is at the pause between them.
+    const whole = sync.voicedStretches(file([track, ...spots] as never, { source: "index" }), said, tied);
+    expect(whole?.shifts).toEqual([3000, 4000]);
+    expect(whole?.anchors.flatMap((a) => (a.stepAt === undefined ? [] : [a.stepAt]))).toEqual([said[70].start]);
+    // A track read in parts says nothing: the longest pause, as before.
+    const parts = sync.voicedStretches(file([track, ...spots] as never), said, tied);
+    expect(parts?.anchors.flatMap((a) => (a.stepAt === undefined ? [] : [a.stepAt]))).toEqual([said[90].start]);
+  });
+
+  it("backs neither of two shifts so close that the same voices meet both", () => {
+    // +4.3 s is within a voice's reach of +4 s: the spot meets as many voice starts on either, and says nothing.
+    const close = [...tied, { from: 900_000, to: 940_000, offset: 4300, score: 1 }];
+    expect(sync.voicedStretches(file(heard), lines, close)).toBeUndefined();
+  });
+});

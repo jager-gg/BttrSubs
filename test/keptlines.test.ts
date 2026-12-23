@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FileAnchors } from "../src/sync.js";
-import { episode, faithful, heard, indexFile, retimedByOthers, runOn, srt, srtStarts, stepped, unrelated, without, type SubLine } from "./synthetic.js";
+import { episode, faithful, heard, indexFile, retimedByOthers, runOn, shifted, srt, srtStarts, stepped, unrelated, windowFile, without, type SubLine } from "./synthetic.js";
 
 const CACHE = ".cache-keptlines-test";
 const AIOSTREAMS = "https://aiostreams.invalid/stremio/u/p/manifest.json";
@@ -385,5 +385,63 @@ describe("a subtitle on the voices that fits nothing in a track off them", () =>
     expect((await ask(short.key + "-listed", { listed: true }))?.trackCheckPending).toBe(true);
     // How it sits on a track under check says nothing yet: no closer subtitle is looked for meanwhile.
     expect(await sync.knownNear(short.key + "-listed")).toBeUndefined();
+  });
+});
+
+describe("dub captions on a file read in windows", () => {
+  const ep = episode(171);
+  /** Five windows of a picture track whose lines the dub captions don't follow. */
+  const record = (): FileAnchors => ({ ...windowFile(ep.duration, episode(172).lines), image: true });
+  const dub = () => shifted(faithful(ep.lines), 2300);
+
+  it("fit nothing in five windows of the track, and are timed by a subtitle that fits the file, over the whole of it", async () => {
+    const alone = await play(record());
+    expect((await (await alone.subtitle(dub(), undefined as unknown as string)).run())?.anchors.length ?? 0).toBe(0);
+    const p = await play(record());
+    await p.keep("fitting", "translation.srt", faithful(ep.lines));
+    const timed = await (await p.subtitle(dub(), undefined as unknown as string)).run();
+    expect(timed?.reference).toBe("subtitle");
+    expect(timed!.anchors.length).toBeGreaterThan(10);
+    const starts = srtStarts(await readFile(timed!.file, "utf8"));
+    const sorted = [...dub()].sort((a, b) => a.start - b.start);
+    expect(sorted.filter((l, i) => Math.abs(starts[i] - l.truth) <= 300).length / sorted.length).toBeGreaterThan(0.9);
+  });
+
+  it("still refuses another episode's dub captions by those lines", async () => {
+    const p = await play(record());
+    await p.keep("fitting", "translation.srt", faithful(ep.lines));
+    const other = await p.subtitle(unrelated(episode(173).lines), undefined as unknown as string);
+    expect((await other.run())?.anchors.length ?? 0).toBe(0);
+  });
+
+  it("aren't timed by kept lines on a file timed from its index, where the track is all of the file", async () => {
+    const p = await play(indexFile(ep.duration, [episode(172).lines]));
+    await p.keep("fitting", "translation.srt", faithful(ep.lines));
+    const captions = await p.subtitle(dub(), undefined as unknown as string);
+    expect((await captions.run())?.reference).not.toBe("subtitle");
+  });
+});
+
+describe("kept lines in place of a track read in windows", () => {
+  const ep = episode(174);
+  it("are laid out minute by minute over the whole file, with the voices heard kept", () => {
+    const read = { ...windowFile(ep.duration, ep.lines, ep.lines.map((c) => ({ start: c.start + 150, end: c.end }))) };
+    const view = sync.linesView(read, ep.lines);
+    const minutes = view.windows.filter((w) => !w.heard);
+    expect(view.source).toBe("index");
+    expect(minutes.length).toBe(Math.ceil(ep.duration / 60000));
+    expect(minutes.reduce((n, w) => n + w.cues.length, 0)).toBe(ep.lines.length);
+    expect(view.windows.filter((w) => w.heard).length).toBe(read.windows.length);
+    // A file timed from its index keeps its own windows.
+    const indexed = indexFile(ep.duration, [ep.lines]);
+    expect(sync.linesView(indexed, ep.lines).windows.map((w) => w.from)).toEqual(indexed.windows.map((w) => w.from));
+  });
+
+  it("counts a picture track's window read as unheard until a window of it holds voices", () => {
+    const pictures: FileAnchors = { ...windowFile(ep.duration, ep.lines), image: true, audio: 1, speechBy: "silero" };
+    expect(sync.audioHeard(pictures)).toBe(false);
+    expect(sync.audioHeard({ ...pictures, windows: [...pictures.windows, { from: 0, to: 40000, cues: [], speech: [], heard: true }] })).toBe(true);
+    expect(sync.audioHeard({ ...pictures, image: false })).toBe(true);
+    expect(sync.audioHeard({ ...pictures, speechBy: undefined })).toBe(false);
   });
 });

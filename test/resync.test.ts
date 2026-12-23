@@ -48,6 +48,34 @@ describe("a synced subtitle whose file was cleaned up", () => {
   });
 });
 
+describe("a subtitle left untimed before its file was fetched again", () => {
+  it("is synced again, where one left untimed after its file was written stands", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    const dir = path.join(process.cwd(), CACHE, "synced");
+    await mkdir(dir, { recursive: true });
+    const args = ["http://aiostreams.invalid/stremio/u/p/manifest.json", "tt1:1:13", "series", "Third.File.mkv"] as const;
+    const made = async (ref: string, fileWrittenAfter: boolean) => {
+      const key = sync.syncKey(ref, 1, 13, "Third.File.mkv");
+      const file = path.join(dir, `${ref}-1-13.srt`);
+      const meta = path.join(dir, `${key}.json`);
+      await writeFile(file, "1\n00:00:01,000 --> 00:00:02,000\nhi\n");
+      await writeFile(meta, JSON.stringify({ file, anchors: [] }));
+      // The result's own time, a minute before or after the file's.
+      const { utimes } = await import("node:fs/promises");
+      const now = Date.now() / 1000;
+      await utimes(meta, now, now + (fileWrittenAfter ? -60 : 60));
+      const caption = vi.fn(async () => ({ file }));
+      const got = await sync.syncCaptions(key, caption, ...args);
+      return { caption, got };
+    };
+    // Written after the verdict: a copy with nothing to show stood in its place when that was made.
+    expect((await made("osen-3", true)).caption).toHaveBeenCalled();
+    const stands = await made("osen-4", false);
+    expect(stands.caption).not.toHaveBeenCalled();
+    expect(stands.got?.anchors).toEqual([]);
+  });
+});
+
 describe("the key a synced result is kept under", () => {
   it("is what it always was, so nothing synced before is made again", async () => {
     const { cacheKey } = await import("../src/cache.js");

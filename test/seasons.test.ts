@@ -656,3 +656,35 @@ describe("a part's pack", () => {
     expect(downloads.selectArchiveEntry(zip(["Show - Third Arc Part 2 - 01.ass"]), 3, 12, 1)?.entryName).toBe("Show - Third Arc Part 2 - 01.ass");
   });
 });
+
+describe("a name with a season and episode beside another entry's own title", () => {
+  const trusted = { episodeTrusted: true, language: "english" };
+
+  it("is that entry's, not the episode's of the season asked for", () => {
+    // The third arc released under its own title counts its parts from 1: its "S02E01" isn't the show's season 2.
+    expect(matching.namesAnotherEntry("SHOW.Third.Arc.S02E01.1080p.WEB-DL-TEAM", episode(2, 1), MAP)).toBe(true);
+    expect(fitting([sub(1, ["SHOW.Third.Arc.S02E01.1080p.WEB-DL-TEAM"], trusted), sub(2, ["Show.S02E01.1080p.WEB-DL-TEAM"], trusted)], episode(2, 1))).toEqual([2]);
+    expect(read("SHOW.Third.Arc.S02E01.1080p.WEB-DL-TEAM", episode(2, 1), trusted)).toEqual({ fits: false });
+  });
+
+  it("is left to its markers under the season's own title, the show's alone, or without a map", () => {
+    expect(matching.namesAnotherEntry("Show.Second.Arc.S02E01.1080p.WEB-DL-TEAM", episode(2, 1), MAP)).toBe(false);
+    expect(matching.namesAnotherEntry("Show.S02E01.1080p.WEB-DL-TEAM", episode(2, 1), MAP)).toBe(false);
+    expect(matching.namesAnotherEntry("SHOW.Third.Arc.S02E01.1080p.WEB-DL-TEAM", episode(2, 1))).toBe(false);
+    expect(read("Show.Second.Arc.S02E01.1080p.WEB-DL-TEAM", episode(2, 1), trusted)).toBeUndefined();
+    expect(fitting([sub(1, ["SHOW.Third.Arc.S02E01.1080p.WEB-DL-TEAM"], trusted)], episode(2, 1), null)).toEqual([1]);
+    // A title that only counts the season ("Show Season 3" is the third arc's other name) is numbering, not a title of its own.
+    expect(matching.namesAnotherEntry("[TEAM] Show (2004) - S03 [DVD-576p][Dual Audio]", episode(2, 1), MAP)).toBe(false);
+    // One of its names is for the season asked: the subtitle stays.
+    expect(fitting([sub(1, ["SHOW.Third.Arc.S02E01.1080p.WEB-DL-TEAM", "Show.S02E01.720p"], trusted)], episode(2, 1))).toEqual([1]);
+  });
+
+  it("says nothing by a special's title beside a season", () => {
+    expect(matching.namesAnotherEntry("Show.S03E01.+.Second.Arc.Special.1080p.BluRay-TEAM", episode(3, 1), MAP)).toBe(false);
+  });
+
+  it("says nothing by an entry the map places nowhere", () => {
+    const unplaced: SeasonMap = { show: "Show", entries: [MAP.entries[0], MAP.entries[1], { titles: ["Show: Fourth Arc"], episodes: {} }] };
+    expect(matching.namesAnotherEntry("Show.Fourth.Arc.S02E01.1080p.WEB-DL-TEAM", episode(2, 1), unplaced)).toBe(false);
+  });
+});

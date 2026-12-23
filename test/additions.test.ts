@@ -455,6 +455,13 @@ describe("a link that keeps ASS styling", () => {
     expect(profile.openSettings(profile.sealSettings({ ...base, dropSounds: true }))?.dropSounds).toBe(true);
     expect(profile.profileFromSettings({ ...base, dropSounds: true }, "t").dropSounds).toBe(true);
   });
+
+  it("takes ads and credits out unless a link keeps them", () => {
+    const base = { opensubtitles: true, languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" as const };
+    expect(profile.profileFromSettings(base, "t").dropAds).toBe(true);
+    expect(profile.openSettings(profile.sealSettings({ ...base, keepAds: true }))?.keepAds).toBe(true);
+    expect(profile.profileFromSettings({ ...base, keepAds: true }, "t").dropAds).toBe(false);
+  });
 });
 
 describe("a raised show's subtitles", () => {

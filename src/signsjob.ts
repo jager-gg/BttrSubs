@@ -20,7 +20,7 @@ import { laidOutForPlayers } from "./respace.js";
 import { fontsNamed, packFonts, type FontsPack } from "./songfonts.js";
 import { stamp } from "./srt.js";
 import { count, noteError } from "./stats.js";
-import { captionCues, fileLineStarts, fileName, fileSubtitleTracks, readingsRef, retime, songMoves, syncCaptions, syncKey } from "./sync.js";
+import { captionCues, fileName, fileSubtitleTracks, readingsRef, retime, songLineStarts, songMoves, songSpans, syncCaptions, syncKey } from "./sync.js";
 import { decodeSubtitle } from "./text.js";
 import type { SeasonMap, StremioSubtitleRequest } from "./types.js";
 
@@ -75,8 +75,8 @@ interface Kept {
 const fromFull = (kept: Kept) => kept.found && Boolean(kept.partner) && kept.signs === kept.partner;
 /** What a full track gives: 2 adds the runs that may be a song's lyrics (signsOfFull). Signs taken by an earlier version are taken again. */
 const FULL_KEPT = 2;
-/** How a signs track is timed: 2 places a song by the file's own lines (songMoves). Signs timed by an earlier version are timed again. */
-const TIMED_KEPT = 2;
+/** How a signs track is timed: 4 places a song by the file's own lines, its starts counted where one line of the file can't vouch for several (songMoves), on a file read in windows too, read where the songs can be (songLineStarts). Signs timed by an earlier version are timed again. */
+const TIMED_KEPT = 4;
 
 const jobs = new Map<string, Promise<Kept>>();
 /** The look for a file's signs with their songs' fonts, under way: what it leaves kept, or undefined when it kept nothing new. */
@@ -193,7 +193,7 @@ async function* sourcesFor(input: For, lane: { tier: Tier }): AsyncGenerator<Sig
   // Another entry's release found by name: after everything Anime Tosho's search gives.
   const last: SignsSource[] = [];
   if (input.tsukihime) {
-    for await (const source of tsukihimeSigns(input.request, input.show, fileName(input.filename))) {
+    for await (const source of tsukihimeSigns(input.request, input.show, fileName(input.filename), input.map)) {
       if (source.elsewhere) last.push(source);
       else if (once(source)) yield source;
     }
@@ -223,8 +223,9 @@ async function timed(source: SignsSource, { request, aiostreamsUrl, videoId, typ
   // A song the file has elsewhere than the dialogue around it says (songMoves): the signs track's
   // lyrics are placed by the file's own lines as a subtitle's are, the release's spoken lines telling
   // its runs apart.
-  const fileStarts = signsFile && !result.bySpeech ? await fileLineStarts(filename) : undefined;
   const spoken = captionCues(original, path.extname(partner.file).toLowerCase() || ".ass");
+  // A file read in windows has its lines read where the songs can be (songLineStarts).
+  const fileStarts = signsFile && !result.bySpeech ? await songLineStarts(filename, songSpans(text, spoken, move), aiostreamsUrl, videoId, type) : undefined;
   const songs = fileStarts ? songMoves(text, spoken, move, fileStarts, LOOSE_NEAR) : [];
   for (const song of songs) {
     count("signs.songMoved");

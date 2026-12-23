@@ -89,6 +89,8 @@ export interface Profile {
   keepAss: boolean;
   /** Take sound descriptions and speaker names out of what is sent (see Settings.dropSounds). */
   dropSounds: boolean;
+  /** Take ads, credits and watermarks out of what is sent (see Settings.keepAds). */
+  dropAds: boolean;
   /** Signs & songs with English Dub (see Settings.signs). */
   signs: boolean;
   /** Songs sent in their own fonts (see Settings.songFonts). */
@@ -168,6 +170,12 @@ export interface Settings {
    * of the text sent (clean.ts), for hearing-impaired subtitles and dub captions. The timing is the same.
    */
   dropSounds?: boolean;
+  /**
+   * Leave a subtitle's ads, credits and watermarks in the text sent. Unset, they are taken out (ads.ts):
+   * lines with a web address or a handle, lines that credit who made the subtitle, and a line that
+   * stays up half the subtitle. The timing is the same.
+   */
+  keepAds?: boolean;
   /**
    * Signs & songs with English Dub: an anime release's signs track (its on-screen text and song lines,
    * typeset), timed to the playing file by that release's dialogue and sent in one ASS script with the
@@ -506,6 +514,7 @@ export function profileFromSettings(settings: Settings, token: string): Profile 
     hideUnsynced: settings.hideUnsynced === true,
     keepAss: settings.keepAss === true,
     dropSounds: settings.dropSounds === true,
+    dropAds: settings.keepAds !== true,
     signs: settings.signs === true,
     songFonts: settings.signs === true && settings.songFonts === true,
     ownStyle: settings.ownStyle === true,
@@ -657,6 +666,7 @@ export interface LinkSummary {
   hideUnsynced: boolean;
   keepAss: boolean;
   dropSounds: boolean;
+  dropAds: boolean;
   signs: boolean;
   songFonts: boolean;
   ownStyle: boolean;
@@ -702,6 +712,7 @@ export function linkSummary(token: string): LinkSummary | undefined {
     hideUnsynced: s.hideUnsynced === true,
     keepAss: s.keepAss === true,
     dropSounds: s.dropSounds === true,
+    dropAds: s.keepAds !== true,
     signs: s.signs === true,
     songFonts: s.songFonts === true,
     ownStyle: s.ownStyle === true,

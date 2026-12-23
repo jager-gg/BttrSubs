@@ -2,6 +2,18 @@
 
 Each version is a tag (`v1.0.0`) with an image on GitHub's registry (`ghcr.io/jager-gg/bttrsubs:1.0.0`, `:1.0`, `:1` and `:latest`). Versions follow [semantic versioning](https://semver.org): a major version can need a step when upgrading, and its section says which.
 
+## [1.6.6]
+
+Ads and credits are taken out of subtitles, and several fixes for finding and timing them. Nothing to do when upgrading.
+
+- **New switch, "Remove ads and credits":** on by default. Lines with a web address, lines that credit who made the subtitle, and watermarks are taken out. Credits are recognised in 34 languages. The timing stays the same.
+- **OpenSubtitles:** a download that comes back empty is fetched from another source instead of failing. With an OpenSubtitles API key set, the key downloads it as a last resort; the dashboard has a switch for this and shows how many of the day's downloads are used.
+- **Anime films and OVAs listed among a show's specials:** subtitles are now looked for under the film's own entry.
+- **Anime:** a subtitle named for another season's entry is no longer taken for the playing episode.
+- **Files whose subtitles can't be read from their index:** dub captions are now found and timed on them, songs are placed by the file's own lines, and a wrong subtitle is no longer accepted on a few chance matches.
+- **Dub captions:** closer timing after a mid-episode break.
+- **Songs:** syllable-by-syllable karaoke no longer runs past the end of the song.
+
 ## [1.6.5]
 
 - **Smaller image:** ffmpeg and ffprobe are now built with only what BttrSubs uses. The image is about 300 MB smaller. Contributed by oOflyeyesOo.

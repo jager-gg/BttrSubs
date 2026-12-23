@@ -109,6 +109,7 @@ export function setupState(current: Settings | undefined, instanceGone = false) 
           hideUnsynced: current.hideUnsynced === true,
           keepAss: current.keepAss === true,
           dropSounds: current.dropSounds === true,
+          dropAds: current.keepAds !== true,
           signs: current.signs === true,
           songFonts: current.songFonts === true,
           ownStyle: current.ownStyle === true,

@@ -33,6 +33,19 @@ const XML = `<?xml version="1.0" encoding="utf-8"?>
   <anime anidbid="201" tvdbid="2000" defaulttvdbseason="2"><name>Other second</name></anime>
   <anime anidbid="202" tvdbid="2000" defaulttvdbseason="2" episodeoffset="11"><name>Other second, part 2</name></anime>
   <anime anidbid="400" tvdbid="4000" defaulttvdbseason="1"><name>Named first by its film</name></anime>
+  <anime anidbid="500" tvdbid="5000" defaulttvdbseason="1"><name>Paired</name></anime>
+  <anime anidbid="501" tvdbid="5000" defaulttvdbseason="0">
+    <name>Paired: The Film</name>
+    <mapping-list><mapping anidbseason="1" tvdbseason="0">;1-7;2-9+10;3-0;</mapping></mapping-list>
+  </anime>
+  <anime anidbid="502" tvdbid="5000" defaulttvdbseason="0">
+    <name>Paired OVA</name>
+    <mapping-list><mapping anidbseason="1" tvdbseason="0">;1-12;</mapping></mapping-list>
+  </anime>
+  <anime anidbid="503" tvdbid="5000" defaulttvdbseason="0">
+    <name>Paired: two films</name>
+    <mapping-list><mapping anidbseason="1" tvdbseason="0">;1-14;2-15;</mapping></mapping-list>
+  </anime>
   <anime anidbid="300" tvdbid="3000" defaulttvdbseason="a">
     <name>Placed twice</name>
     <mapping-list>
@@ -53,7 +66,13 @@ const JSON_LIST = JSON.stringify([
   // A film, and an entry of no kind, name the series' IMDb id before the series does.
   { type: "MOVIE", anidb_id: 401, imdb_id: ["tt0000400"], tvdb_id: 4000 },
   { anidb_id: 402, imdb_id: ["tt0000400"], tvdb_id: 4000 },
-  { type: "TV", anidb_id: 400, kitsu_id: 40, imdb_id: ["tt0000400"], tvdb_id: 4000 }
+  { type: "TV", anidb_id: 400, kitsu_id: 40, imdb_id: ["tt0000400"], tvdb_id: 4000 },
+  { type: "TV", anidb_id: 500, kitsu_id: 50, imdb_id: ["tt0000500"], tvdb_id: 5000 },
+  // A film TVDB files among the show's specials, with an IMDb id of its own; an OVA filed under the
+  // show's id alone; and one entry that is two films.
+  { type: "Movie", anidb_id: 501, kitsu_id: 51, imdb_id: ["tt0000501"], tvdb_id: 5000 },
+  { type: "OVA", anidb_id: 502, imdb_id: ["tt0000500"] },
+  { type: "Movie", anidb_id: 503, imdb_id: ["tt0000503", "tt0000504"] }
 ]);
 
 describe("anime episodes placed by the anime lists", () => {
@@ -91,6 +110,18 @@ describe("anime episodes placed by the anime lists", () => {
     expect(lists.placeEpisode(l, "tt0000999", 1, 1)).toBeUndefined();
   });
 
+  it("places a special in the entry that pairs it one by one, and nothing the pairs leave out", () => {
+    const l = read();
+    expect(lists.placeEpisode(l, "tt0000500", 0, 7)).toEqual({ anidbId: 501, episode: 1, kitsuId: 51, run: false });
+    // One episode of the entry that is two of TVDB's is either of them.
+    expect(lists.placeEpisode(l, "tt0000500", 0, 9)).toMatchObject({ anidbId: 501, episode: 2 });
+    expect(lists.placeEpisode(l, "tt0000500", 0, 10)).toMatchObject({ anidbId: 501, episode: 2 });
+    expect(lists.placeEpisode(l, "tt0000500", 0, 12)).toMatchObject({ anidbId: 502, episode: 1 });
+    // A special no pair names, and the regular season beside them, read as before.
+    expect(lists.placeEpisode(l, "tt0000500", 0, 8)).toBeUndefined();
+    expect(lists.placeEpisode(l, "tt0000500", 1, 3)).toEqual({ anidbId: 500, episode: 3, kitsuId: 50, run: false });
+  });
+
   it("finds a series whose IMDb id a film or an entry of no kind names first", () => {
     const l = read();
     expect(lists.placeEpisode(l, "tt0000400", 1, 2)).toEqual({ anidbId: 400, episode: 2, kitsuId: 40, run: false });
@@ -117,5 +148,15 @@ describe("anime episodes placed by the anime lists", () => {
       throw new TypeError("offline");
     });
     expect(await lists.animeEpisode("tt0000200", 2, 12)).toMatchObject({ anidbId: 202, episode: 1 });
+  });
+
+  it("gives a special the title of its own: the IMDb id its entry carries, when that is one id and not the show's", async () => {
+    vi.stubGlobal("fetch", async (input: string | URL) => new Response(String(input).endsWith(".xml") ? XML : JSON_LIST, { headers: { etag: '"a"' } }));
+    expect(await lists.ownTitleOf({ imdbId: "tt0000500", season: 0, episode: 7 })).toBe("tt0000501");
+    // Filed under the show's id alone; filed under two ids; a regular episode; a special no entry holds.
+    expect(await lists.ownTitleOf({ imdbId: "tt0000500", season: 0, episode: 12 })).toBeUndefined();
+    expect(await lists.ownTitleOf({ imdbId: "tt0000500", season: 0, episode: 14 })).toBeUndefined();
+    expect(await lists.ownTitleOf({ imdbId: "tt0000500", season: 1, episode: 3 })).toBeUndefined();
+    expect(await lists.ownTitleOf({ imdbId: "tt0000500", season: 0, episode: 8 })).toBeUndefined();
   });
 });

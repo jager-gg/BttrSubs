@@ -5,7 +5,7 @@
  */
 import AdmZip from "adm-zip";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { cachePath, writeFileWhole } from "./cache.js";
@@ -22,7 +22,8 @@ import { gestdownDownloadUrl } from "./gestdown.js";
 import { downloadWyzie } from "./wyzie.js";
 import { theSubtitleDbDownloadUrl } from "./thesubtitledb.js";
 import { readKept } from "./kept.js";
-import { openSubtitlesDownloadUrl, repairOpenSubtitlesVtt, subdlDownloadUrl } from "./sources.js";
+import { OPENSUBTITLES_AGENT, openSubtitlesDownloadUrl, repairOpenSubtitlesVtt, subdlDownloadUrl } from "./sources.js";
+import { fromOpenSubtitlesApi } from "./opensubtitlesApi.js";
 import { bareEpisodeMarkerMatches, bareNumbers, episodeMarkerMatches, extractEpisodeMarkers, extractEpisodeRange, fileLooksLikeSubtitle } from "./matching.js";
 
 /** The keys a download may need, from whoever asked for it. */
@@ -32,6 +33,8 @@ export interface SourceKeys {
   wyzie?: string;
   /** An added addon's subtitle URL (opened from the download link), for "cx" refs. */
   addonUrl?: string;
+  /** TheSubtitleDB is one of this person's sources: an OpenSubtitles upload may be fetched from it (openSubtitlesFile). */
+  thesubtitledb?: boolean;
 }
 
 /** A zip starts with "PK". */
@@ -88,6 +91,112 @@ function cacheName(ref: string): string {
   return plain ? plain[1] : ref.replace(/[^\w-]/g, "_");
 }
 
+/**
+ * Whether a subtitle as its source sent it holds anything to show: an archive, a cue's timing or an
+ * ASS event. A page of headers alone (a WebVTT with no cue) holds nothing.
+ */
+export function holdsLines(body: Buffer): boolean {
+  return isZip(body) || /-->|^Dialogue:/m.test(utf16ToUtf8(body).toString("utf8"));
+}
+
+/**
+ * How long OpenSubtitles V3+ is given by itself before the same upload is asked of TheSubtitleDB
+ * beside it: an answer in good time costs that site nothing.
+ * Calibration (19 timed asks of V3+, whole files and empty ones): 3.1 to 10.0 s each; TheSubtitleDB,
+ * 14 asks: 0.3 to 1.1 s.
+ */
+const MIRROR_AFTER_MS = 700;
+
+/** A fetch that answered with nothing to show: its source gave no answer, so the next subtitle in line is tried. */
+function nothingToShow(ref: string): Error {
+  const error = new Error(`download of ${ref} holds no lines`);
+  error.name = "SourceSilent";
+  return error;
+}
+
+/**
+ * A source's answer to a download. Refused for asking too often (two lists fetch their subtitles
+ * side by side), it is asked once more, after the time the answer names or a second, so the subtitle
+ * isn't lost to a moment's crowding. `met` sees each answer (a key's count).
+ */
+async function askedAgainWhenCrowded(url: string, met?: (response: Response) => void): Promise<Response> {
+  let response = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  met?.(response);
+  if (response.status === 429) {
+    await response.body?.cancel().catch(() => undefined);
+    count("downloads.askedAgain");
+    await new Promise((resolve) => setTimeout(resolve, Math.min(retryAfterMs(response.headers.get("retry-after")) ?? ASK_AGAIN_MS, ASK_AGAIN_MOST_MS)));
+    response = await fetch(url, { signal: AbortSignal.timeout(20000) });
+    met?.(response);
+  }
+  return response;
+}
+
+/** OpenSubtitles V3+'s file for an upload, put back the way it was uploaded (repairOpenSubtitlesVtt). */
+async function fromOpenSubtitles(ref: string): Promise<Buffer> {
+  const url = openSubtitlesDownloadUrl(ref);
+  if (!url) throw new Error(`unknown subtitle ${ref}`);
+  const response = await askedAgainWhenCrowded(url);
+  if (!response.ok) throw new Error(`download of ${ref} failed: HTTP ${response.status}`);
+  return Buffer.from(repairOpenSubtitlesVtt(Buffer.from(await response.arrayBuffer()).toString("utf8")), "utf8");
+}
+
+/** A keyless source's file. Its link leads on to a host it chooses (TheSubtitleDB's to its file store), so each hop is checked like an addon's, and a body far bigger than a subtitle is refused. */
+async function fromFreeLink(ref: string, url: string | undefined): Promise<Buffer> {
+  if (!url) throw new Error(`unknown subtitle ${ref}`);
+  const response = await fetchPublic(url, 20000, { headers: { "user-agent": "BttrSubs" } });
+  if (!response.ok) throw new Error(`download of ${ref} failed: HTTP ${response.status}`);
+  return readCapped(response, 10_000_000);
+}
+
+/**
+ * An OpenSubtitles upload's file. V3+ answers some uploads with its promo cue alone, which is no
+ * subtitle, and can take seconds over any of them. TheSubtitleDB carries most of OpenSubtitles'
+ * uploads under the same ids (withoutCopies), so where it is one of the person's sources the same id
+ * is asked of it too: at once when V3+ answers with nothing to show, else once V3+ has taken
+ * MIRROR_AFTER_MS. The first answer that holds lines is the file. None from either: OpenSubtitles'
+ * own API is asked for it, where the server has a key and downloads left today (fromOpenSubtitlesApi).
+ * None there either: the source gave no answer (nothing is kept, and the next subtitle in line is tried).
+ */
+async function openSubtitlesFile(ref: string, mirrored: boolean): Promise<Buffer> {
+  const id = ref.match(/^os[a-z-]+-(\d+)$/)?.[1];
+  let failure: unknown;
+  // Each side's file when it holds lines; nothing when it holds none or the fetch failed.
+  const own = fromOpenSubtitles(ref).then(
+    (body) => (holdsLines(body) ? body : undefined),
+    (error) => void (failure = error)
+  );
+  /** The upload's file from OpenSubtitles itself, when nothing else has it. */
+  const lastResort = async () => {
+    const body = id ? await fromOpenSubtitlesApi(Number(id), OPENSUBTITLES_AGENT) : undefined;
+    return body && holdsLines(body) ? body : undefined;
+  };
+  if (!mirrored || !id) {
+    const body = (await own) ?? (await lastResort());
+    if (body) return body;
+    throw failure ?? nothingToShow(ref);
+  }
+  let later: NodeJS.Timeout | undefined;
+  const waited = new Promise<"waited">((resolve) => (later = setTimeout(() => resolve("waited"), MIRROR_AFTER_MS)));
+  const first = await Promise.race([own, waited]);
+  clearTimeout(later);
+  if (first !== undefined && first !== "waited") return first;
+  count("downloads.mirrorAsked");
+  const mirror = fromFreeLink(`tb${id}`, theSubtitleDbDownloadUrl(`tb${id}`)).then(
+    (body) => (holdsLines(body) ? body : undefined),
+    () => undefined
+  );
+  // Whichever holds lines first; when one has none, the other's answer.
+  const got = await Promise.race([own.then((body) => (body ? { body, mirrored: false } : mirror.then((m) => (m ? { body: m, mirrored: true } : undefined)))), mirror.then((m) => (m ? { body: m, mirrored: true } : own.then((body) => (body ? { body, mirrored: false } : undefined))))]);
+  if (!got) {
+    const body = await lastResort();
+    if (body) return body;
+    throw failure ?? nothingToShow(ref);
+  }
+  if (got.mirrored) count("downloads.mirrored");
+  return got.body;
+}
+
 /** How long a download refused with HTTP 429 waits before it is asked for once more, and the longest it waits when the answer names a time. */
 const ASK_AGAIN_MS = 1000;
 const ASK_AGAIN_MOST_MS = 3000;
@@ -113,38 +222,14 @@ async function fetchSource(ref: string, keys: SourceKeys): Promise<Buffer> {
   if (ref.startsWith("th")) return downloadTsukihime(ref);
   if (ref.startsWith("az")) return downloadAninzb(ref, keys.addonUrl);
   if (ref.startsWith("wz")) return downloadWyzie(ref, keys.wyzie);
-  if (ref.startsWith("tb") || ref.startsWith("gd")) {
-    // The keyless sources' links lead on to hosts they choose (TheSubtitleDB's to its file store), so
-    // each hop is checked like an addon's, and a body far bigger than a subtitle is refused.
-    const free = ref.startsWith("tb") ? theSubtitleDbDownloadUrl(ref) : gestdownDownloadUrl(ref);
-    if (!free) throw new Error(`unknown subtitle ${ref}`);
-    const response = await fetchPublic(free, 20000, { headers: { "user-agent": "BttrSubs" } });
-    if (!response.ok) throw new Error(`download of ${ref} failed: HTTP ${response.status}`);
-    return readCapped(response, 10_000_000);
-  }
-  let url: string | undefined;
-  if (ref.startsWith("sd")) {
-    if (!keys.subdl) throw new Error("no SubDL key for this subtitle");
-    url = subdlDownloadUrl(ref, keys.subdl);
-  } else if (ref.startsWith("os")) {
-    url = openSubtitlesDownloadUrl(ref);
-  }
-  if (!url) throw new Error(`unknown subtitle ${ref}`);
-  let response = await fetch(url, { signal: AbortSignal.timeout(20000) });
-  if (ref.startsWith("sd")) noteKeyCall("subdl", keys.subdl, response, true);
-  // Refused for asking too often (two lists fetch their subtitles side by side): asked once more, after
-  // the time the answer names or a second, so the subtitle isn't lost to a moment's crowding.
-  if (response.status === 429) {
-    await response.body?.cancel().catch(() => undefined);
-    count("downloads.askedAgain");
-    await new Promise((resolve) => setTimeout(resolve, Math.min(retryAfterMs(response.headers.get("retry-after")) ?? ASK_AGAIN_MS, ASK_AGAIN_MOST_MS)));
-    response = await fetch(url, { signal: AbortSignal.timeout(20000) });
-    if (ref.startsWith("sd")) noteKeyCall("subdl", keys.subdl, response, true);
-  }
+  if (ref.startsWith("tb") || ref.startsWith("gd")) return fromFreeLink(ref, ref.startsWith("tb") ? theSubtitleDbDownloadUrl(ref) : gestdownDownloadUrl(ref));
+  if (ref.startsWith("os")) return openSubtitlesFile(ref, keys.thesubtitledb === true);
+  if (!ref.startsWith("sd")) throw new Error(`unknown subtitle ${ref}`);
+  if (!keys.subdl) throw new Error("no SubDL key for this subtitle");
+  const response = await askedAgainWhenCrowded(subdlDownloadUrl(ref, keys.subdl), (answer) => noteKeyCall("subdl", keys.subdl, answer, true));
   // Never put the URL in the message: SubDL's carries the key.
   if (!response.ok) throw new Error(`download of ${ref} failed: HTTP ${response.status}`);
-  const body = Buffer.from(await response.arrayBuffer());
-  return ref.startsWith("os") ? Buffer.from(repairOpenSubtitlesVtt(body.toString("utf8")), "utf8") : body;
+  return Buffer.from(await response.arrayBuffer());
 }
 
 const downloadFile = (ref: string) => path.join(cachePath("downloads"), `${cacheName(ref)}.bin`);
@@ -183,7 +268,9 @@ async function downloadOnce(ref: string, keys: SourceKeys): Promise<string> {
   const folder = cachePath("downloads");
   await mkdir(folder, { recursive: true });
   const file = downloadFile(ref);
-  if (!(await exists(file))) {
+  // An OpenSubtitles file kept with nothing to show (V3+'s promo cue alone, kept as the subtitle) is no copy: asked for again.
+  const kept = (await exists(file)) && !(ref.startsWith("os") && !holdsLines(await readFile(file)));
+  if (!kept) {
     // One real download from a source; a cached file costs nothing.
     const source = /^(?:ss)?\d+$/.test(ref) ? "subsource" : ref.startsWith("sd") ? "subdl" : ref.startsWith("os") ? "opensubtitles" : ref.startsWith("sc") ? "subtitlecat" : ref.startsWith("tb") ? "thesubtitledb" : ref.startsWith("gd") ? "gestdown" : ref.startsWith("at") ? "animetosho" : ref.startsWith("th") ? "tsukihime" : ref.startsWith("az") ? "aninzb" : ref.startsWith("wz") ? "wyzie" : ref.startsWith("kc") ? "kept" : "addons";
     count(`fetch.${source}`);
@@ -419,7 +506,14 @@ async function storeSubtitleFile(
   const cacheStem = stemOf(id, season, episode, pick);
   for (const ext of STORED_FORMATS) {
     const file = path.join(stored, cacheStem + ext);
-    if (await exists(file)) return { file, filename: path.basename(file) };
+    if (!(await exists(file))) continue;
+    // One taken out of an OpenSubtitles answer that had nothing to show (downloadOnce) is no copy
+    // either: removed, so nothing made from it stands (a sync whose file is gone is made again).
+    if (id.startsWith("os") && !holdsLines(await readFile(file))) {
+      await unlink(file).catch(() => undefined);
+      continue;
+    }
+    return { file, filename: path.basename(file) };
   }
 
   const buffer = await readFile(await ensureDownloadCached(id, keys));

@@ -9,6 +9,7 @@
  * AIOStreams instances by their hosts.
  */
 import { anidbConfigured, anidbNow, anidbPace } from "./anidb.js";
+import { apiUsage, recallApiDay } from "./opensubtitlesApi.js";
 import { config, DEFAULTS, RANGES } from "./config.js";
 import { setupFindings, type SetupFinding } from "./setupCheck.js";
 import { activityWeek, afterClear, afterLinkClears, answeredByRequest, ERRORS_KEPT, type Activity, type KeyUsage, type StatsView } from "./stats.js";
@@ -101,6 +102,9 @@ export function dashboardSettings(views: SettingView[] = settingsView()): Dashbo
   type Words = Pick<DashboardSetting, "group" | "label" | "help" | "kind"> & Partial<Pick<DashboardSetting, "links" | "unit" | "hint" | "switchLabel" | "onText" | "offText" | "min" | "max" | "whole" | "optional" | "invalid" | "zero">> & { group: (typeof SETTING_GROUPS)[number] };
   const thousands = (value: number) => value.toLocaleString("en-US");
   const [budgetLow, budgetHigh] = RANGES.listBudgetMs;
+  const usage = apiUsage();
+  // A count another run kept (a restart, a check made by hand) is picked up for the next look.
+  if (usage.total === undefined) void recallApiDay();
   const WORDS: Record<SettingView["key"], Words> = {
     addonPassword: {
       group: "Access",
@@ -121,11 +125,20 @@ export function dashboardSettings(views: SettingView[] = settingsView()): Dashbo
     openSubtitlesApiKey: {
       group: "Subtitle sources",
       label: "OpenSubtitles API key",
-      help: "OpenSubtitles' own API key, one for the whole server, free with an account at opensubtitles.com. With it, OpenSubtitles is listed from its own search, which marks machine and AI translations; without it, from OpenSubtitles V3+, which doesn't. Only searches use it: subtitles are still downloaded through OpenSubtitles V3+.",
+      help: "OpenSubtitles' own API key, one for the whole server, free with an account at opensubtitles.com. With it, OpenSubtitles is listed from its own search, which marks machine and AI translations; without it, from OpenSubtitles V3+, which doesn't. Downloads still go through OpenSubtitles V3+, except as the switch below allows. OpenSubtitles removes a key that downloads nothing for 60 days.",
       kind: "key",
       links: [["opensubtitles.com", "https://www.opensubtitles.com/consumers"]],
       hint: "Kept on this server and never shown again",
       invalid: "A key of 8 to 128 letters, digits, - or _."
+    },
+    openSubtitlesApiDownloads: {
+      group: "Subtitle sources",
+      label: "OpenSubtitles API downloads",
+      help: "When a subtitle's file can't be had anywhere else, it is downloaded from OpenSubtitles with the key above.",
+      kind: "toggle",
+      switchLabel: "Download with the key as a last resort",
+      onText: `On. Today: ${thousands(usage.used)}${usage.total !== undefined ? ` of ${thousands(usage.total)}` : ""} used${usage.total !== undefined ? `, ${thousands(Math.max(0, usage.total - usage.used))} left` : ""}. Counted again at ${new Date(Math.ceil(usage.resetAt / 60_000) * 60_000).toISOString().slice(11, 16)} UTC.`,
+      offText: "Off: the key only searches."
     },
     dailyReadGb: {
       group: "Reading files",
@@ -331,6 +344,7 @@ export interface DashboardData {
     hideUnsynced: boolean;
     keepAss: boolean;
     dropSounds: boolean;
+    dropAds: boolean;
     signs: boolean;
     songFonts: boolean;
     ownStyle: boolean;
@@ -452,7 +466,7 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
   // ---------- sources this week ----------
   // A source's calls, through the shared route and through this server's own key where it has one
   // (OpenSubtitles' own API with OPENSUBTITLES_API_KEY counts as api.opensubtitles.own).
-  const callsOf = (s: string) => (weekTotal[`api.${s}`] ?? 0) + (weekTotal[`api.${s}.own`] ?? 0);
+  const callsOf = (s: string) => (weekTotal[`api.${s}`] ?? 0) + (weekTotal[`api.${s}.own`] ?? 0) + (weekTotal[`api.${s}.download`] ?? 0);
   const used = (s: string) => callsOf(s) + (weekTotal[`fetch.${s}`] ?? 0) + (weekTotal[`errors.${s}`] ?? 0) > 0;
   const sources = [
     ...SOURCES.filter((s) => (s !== "addons" && s !== "subtitlecat") || used(s)).map((s) => {
@@ -493,6 +507,7 @@ export function dashboardData(raw: StatsView, now = Date.now(), anidb?: AnidbSta
         hideUnsynced: set?.hideUnsynced ?? false,
         keepAss: set?.keepAss ?? false,
         dropSounds: set?.dropSounds ?? false,
+        dropAds: set?.dropAds ?? true,
         signs: set?.signs ?? false,
         songFonts: set?.songFonts ?? false,
         ownStyle: set?.ownStyle ?? false,

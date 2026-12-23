@@ -67,6 +67,7 @@ export const DEFAULTS = {
   fileWaitMs: 1500,
   maxPerLanguage: 3,
   animeTitlesDataset: true,
+  openSubtitlesApiDownloads: true,
   logDays: 7,
   logMaxMb: 50,
   cacheDays: 14,
@@ -121,6 +122,7 @@ export const fromEnv = {
   anidbClient: ANIDB_CLIENT.test(env.ANIDB_CLIENT ?? "") ? env.ANIDB_CLIENT : undefined,
   anidbClientVer: ANIDB_CLIENT_VER.test(env.ANIDB_CLIENT_VER ?? "") ? Number(env.ANIDB_CLIENT_VER) : undefined,
   animeTitlesDataset: parseSwitch(env.ANIME_TITLES_DATASET),
+  openSubtitlesApiDownloads: parseSwitch(env.OPENSUBTITLES_API_DOWNLOADS),
   logDays: within(parseNumber(env.LOG_DAYS), RANGES.logDays, true),
   logMaxMb: within(parseNumber(env.LOG_MAX_MB), RANGES.logMaxMb),
   cacheDays: within(parseNumber(env.CACHE_DAYS), RANGES.cacheDays, true),
@@ -186,9 +188,16 @@ export const config = {
   /**
    * OpenSubtitles' own API key (OPENSUBTITLES_API_KEY), one for the whole server: with it, OpenSubtitles
    * is listed from its own search, which marks machine and AI translations (sources.ts). Searching has
-   * no daily limit and nothing is downloaded with it. Unset: the V3+ addon lists, as before.
+   * no daily limit. Unset: the V3+ addon lists, as before.
    */
   openSubtitlesApiKey: fromEnv.openSubtitlesApiKey,
+  /**
+   * Whether an upload's file is asked of OpenSubtitles' own API when V3+ answers with nothing to show
+   * and TheSubtitleDB doesn't hold it (OPENSUBTITLES_API_DOWNLOADS; on unless turned off, and only with
+   * a key). A key is allowed 5 such downloads per address in 24 hours, 100 while its consumer is marked
+   * as under development (opensubtitlesApi.ts).
+   */
+  openSubtitlesApiDownloads: fromEnv.openSubtitlesApiDownloads ?? DEFAULTS.openSubtitlesApiDownloads,
   /**
    * Whether the anime-offline-database is read for an anime's season titles when the Anime Kitsu addon
    * gives no season map and no AniDB client is set (ANIME_TITLES_DATASET; on unless turned off). It is

@@ -130,6 +130,20 @@ describe("whether a sync is good enough to serve", () => {
     expect(syncedWell("late")).toBe(false);
     expect(syncedWell("wait")).toBe(false);
   });
+
+  it("goes by a passed-over subtitle whose tied timing stood, first in list order, waiting no longer than allowed", async () => {
+    const { firstThatStood } = await import("../src/app.js");
+    const anchors = [{ from: 0, to: 60000, offset: 500, score: 0.9 }];
+    const after = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+    const stood = { file: "b.srt", anchors };
+    // The first one's timing didn't stand (speech timed it instead); the second's did.
+    expect(await firstThatStood([{ of: "a", job: after(20, { file: "a.srt", anchors, bySpeech: true }) }, { of: "b", job: after(5, stood) }, { of: "c", job: after(5, { file: "c.srt", anchors }) }])).toEqual({ of: "b", result: stood });
+    expect(await firstThatStood([{ of: "a", job: after(5, { file: "a.srt", anchors: [] }) }, { of: "b", job: Promise.reject(new Error("gone")) }])).toBeUndefined();
+    expect(await firstThatStood([])).toBeUndefined();
+    // Still on its way when the wait ends: not gone by.
+    expect(await firstThatStood([{ of: "a", job: after(300, stood) }], () => after(20, "wait" as const))).toBeUndefined();
+    expect(await firstThatStood([{ of: "a", job: after(20, stood) }], () => after(300, "wait" as const))).toEqual({ of: "a", result: stood });
+  });
 });
 
 describe("a sync's timing in words", async () => {

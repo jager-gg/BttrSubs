@@ -131,6 +131,7 @@ You also choose whether hearing-impaired subtitles are included, left out or the
 | Switch | Starts | When it's on |
 |---|---|---|
 | Keep the subtitle's own styling | On | A subtitle uploaded as ASS keeps its fonts, colours and positions, before the file's style or a style. Off sends it as plain text, in the file's style or a style when one applies |
+| Remove ads and credits | On | Lines with a web address, lines that credit who made the subtitle, and watermarks are taken out. The timing stays the same |
 | Remove sound descriptions | Off | [door creaks], (laughs), sung ♪ lines and speaker names like JOHN: are taken out, and Mary: too in captions that name every speaker. The timing stays the same |
 | Signs & songs with English Dub | Off | Anime only. The on-screen text and song lines a fan release typesets are shown with English Dub, timed to your file. Needs a player that shows ASS |
 | Use your file's subtitle style | Off | Subtitles take the font, size and colours of the subtitles inside your file, in place of a style's look. One that keeps its own styling keeps it |
@@ -176,6 +177,7 @@ Set these in `.env`. Most can also be changed on the dashboard without a restart
 | `AIOSTREAMS_BASE` | `OWN_AIOSTREAMS` | Where this container reaches your AIOStreams, if not at its public address. For example `http://aiostreams:3000` on a shared Docker network | Yes |
 | `ALLOWED_AIOSTREAMS` | public instances | The other AIOStreams instances accepted, as comma-separated origins. Set it to your own to accept only that one | Yes |
 | `OPENSUBTITLES_API_KEY` | none | OpenSubtitles' own API key, one for the whole server. With it, machine translations from OpenSubtitles are recognised and can be left out | Yes |
+| `OPENSUBTITLES_API_DOWNLOADS` | `on` | With a key, download a subtitle from OpenSubtitles' own API when nothing else has its file (5 a day, or 100 with the key marked as under development) | Yes |
 | `LIST_BUDGET_MS` | `8000` | How long a subtitle list may take before it answers with what it has, in ms | Yes |
 | `FILE_WAIT_MS` | `1500` | How much longer a list may wait for a slow-opening file to be read and its tracks timed, in ms | No |
 | `MAX_SUBTITLES_PER_LANGUAGE` | `3` | The most subtitles a configuration may list for one language, 1 to 3 | Yes |

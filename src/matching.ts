@@ -500,7 +500,11 @@ export interface TitleReading {
  */
 export function readByTitle(subtitle: SubSourceSubtitle, request: StremioSubtitleRequest, seasonMap?: SeasonMap, mixedRecord = false): TitleReading | undefined {
   if (!seasonMap || seasonMap.entries.length < 2 || request.type !== "series" || request.season === undefined || !request.episode) return undefined;
-  if (extractEpisodeMarkers(searchableText(subtitle)).length > 0) return undefined;
+  if (extractEpisodeMarkers(searchableText(subtitle)).length > 0) {
+    // Those markers count within the entry a name is titled for: every name another entry's, it isn't this episode's.
+    const names = subtitle.releaseInfo ?? [];
+    return names.length > 0 && names.every((name) => namesAnotherEntry(name, request, seasonMap)) ? { fits: false } : undefined;
+  }
   const map = compileSeasonMap(seasonMap);
   const ownRecord = !mixedRecord && request.season > 0 && subtitle.recordSeason === request.season;
   let placedElsewhere = false;
@@ -527,6 +531,24 @@ export function readByTitle(subtitle: SubSourceSubtitle, request: StremioSubtitl
     return { fits: true, exact: best.reading.single && !pack, ...(best.own !== request.episode ? { pick: best.own } : {}) };
   }
   return placedElsewhere ? { fits: false } : undefined;
+}
+
+/**
+ * Whether a release name carries the own title of an entry of the show that has no episode in the
+ * season asked for. A sequel released under its own title counts its seasons from 1 again ("Show:
+ * Second Saga S02E01" is the saga's second part, not the show's second season), so a season and
+ * episode beside such a title are that entry's. A title that only counts a season or a part ("Show
+ * Season 2") isn't one of its own: that is the numbering the markers already give. An entry the map
+ * places nowhere says nothing (it may be the season asked for, not yet placed), nor does one of
+ * specials alone: a special's title rides along in a season's name without renumbering it.
+ */
+export function namesAnotherEntry(name: string, request: StremioSubtitleRequest, seasonMap?: SeasonMap): boolean {
+  if (!seasonMap || seasonMap.entries.length < 2 || request.type !== "series" || request.season === undefined || !request.episode) return false;
+  const season = request.season;
+  const words = titleWords(name);
+  const ownTitle = (phrase: string[]) => phrase.some((word) => word !== "season" && word !== "part" && !/^\d+$/.test(word));
+  const titled = compileSeasonMap(seasonMap).entries.filter((entry) => entry.phrases.some((phrase) => ownTitle(phrase) && occurrences(words, phrase).length > 0));
+  return titled.length > 0 && titled.every((entry) => [...entry.seasons].some((s) => s > 0) && !entry.seasons.has(season));
 }
 
 /** A year in a release name, as a film's release carries ("Film.Chapter.1.2017.720p.BluRay"). */

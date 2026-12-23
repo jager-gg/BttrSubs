@@ -29,6 +29,7 @@ export const SETTING_KEYS = [
   "ownAiostreams",
   "aiostreamsBase",
   "openSubtitlesApiKey",
+  "openSubtitlesApiDownloads",
   "dailyReadGb",
   "privateStreamHosts",
   "anidbClient",
@@ -63,6 +64,7 @@ export const ENV_NAME: Record<SettingKey, string> = {
   anidbClient: "ANIDB_CLIENT",
   anidbClientVer: "ANIDB_CLIENT_VER",
   animeTitlesDataset: "ANIME_TITLES_DATASET",
+  openSubtitlesApiDownloads: "OPENSUBTITLES_API_DOWNLOADS",
   logDays: "LOG_DAYS",
   logMaxMb: "LOG_MAX_MB",
   cacheDays: "CACHE_DAYS",
@@ -94,6 +96,7 @@ interface Saved {
   /** 0 for none, even when .env gives one. */
   anidbClientVer?: number;
   animeTitlesDataset?: boolean;
+  openSubtitlesApiDownloads?: boolean;
   logDays?: number;
   logMaxMb?: number;
   cacheDays?: number;
@@ -233,6 +236,10 @@ const CHECKS: { [K in Exclude<SettingKey, "addonPassword">]: (raw: unknown) => C
     const value = typeof raw === "boolean" ? raw : parseSwitch(String(raw ?? ""));
     return value === undefined ? { error: "Anime titles dataset: on or off" } : { value };
   },
+  openSubtitlesApiDownloads: (raw) => {
+    const value = typeof raw === "boolean" ? raw : parseSwitch(String(raw ?? ""));
+    return value === undefined ? { error: "OpenSubtitles API downloads: on or off" } : { value };
+  },
   logDays: (raw) => {
     const value = wholeNumber(raw, RANGES.logDays);
     return value !== undefined ? { value } : { error: `Log days kept: whole days, from ${RANGES.logDays[0]} (no log files) to ${RANGES.logDays[1]}` };
@@ -276,6 +283,7 @@ function apply(): void {
   // A client AniDB refused stops every request for a day and a half: a new one gets its try at once.
   if (loaded && (client[0] !== config.anidbClient || client[1] !== config.anidbClientVer)) void anidbClientChanged().catch(() => undefined);
   config.animeTitlesDataset = saved.animeTitlesDataset ?? fromEnv.animeTitlesDataset ?? DEFAULTS.animeTitlesDataset;
+  config.openSubtitlesApiDownloads = saved.openSubtitlesApiDownloads ?? fromEnv.openSubtitlesApiDownloads ?? DEFAULTS.openSubtitlesApiDownloads;
   const logDays = saved.logDays ?? fromEnv.logDays ?? DEFAULTS.logDays;
   const logMaxMb = saved.logMaxMb ?? fromEnv.logMaxMb ?? DEFAULTS.logMaxMb;
   // The log files take new limits only when they change: a writer started with its own keeps them.
@@ -378,6 +386,7 @@ export function settingsView(): SettingView[] {
     anidbClient: { value: config.anidbClient ?? "", fromEnv: fromEnv.anidbClient !== undefined, resetValue: fromEnv.anidbClient ?? "" },
     anidbClientVer: { value: config.anidbClientVer ?? 0, fromEnv: fromEnv.anidbClientVer !== undefined, resetValue: String(fromEnv.anidbClientVer ?? 0) },
     animeTitlesDataset: { value: config.animeTitlesDataset, fromEnv: fromEnv.animeTitlesDataset !== undefined, resetValue: (fromEnv.animeTitlesDataset ?? DEFAULTS.animeTitlesDataset) ? "on" : "off" },
+    openSubtitlesApiDownloads: { value: config.openSubtitlesApiDownloads, fromEnv: fromEnv.openSubtitlesApiDownloads !== undefined, resetValue: (fromEnv.openSubtitlesApiDownloads ?? DEFAULTS.openSubtitlesApiDownloads) ? "on" : "off" },
     logDays: { value: config.logDays, fromEnv: fromEnv.logDays !== undefined, resetValue: String(fromEnv.logDays ?? DEFAULTS.logDays) },
     logMaxMb: { value: config.logMaxMb, fromEnv: fromEnv.logMaxMb !== undefined, resetValue: String(fromEnv.logMaxMb ?? DEFAULTS.logMaxMb) },
     cacheDays: { value: config.cacheDays, fromEnv: fromEnv.cacheDays !== undefined, resetValue: String(fromEnv.cacheDays ?? DEFAULTS.cacheDays) },

@@ -19,11 +19,11 @@ import { animeEpisode } from "./animelists.js";
 import { type SignsSource, videoSource } from "./animetosho.js";
 import { cacheKey, readJsonCache, writeJsonCache } from "./cache.js";
 import { languageCode } from "./langcodes.js";
-import { extractEpisodeMarkers } from "./matching.js";
+import { extractEpisodeMarkers, namesAnotherEntry } from "./matching.js";
 import { readCapped } from "./net.js";
 import { paced, type Pace } from "./pace.js";
 import { count, noteError } from "./stats.js";
-import type { StremioSubtitleRequest, SubSourceSubtitle } from "./types.js";
+import type { SeasonMap, StremioSubtitleRequest, SubSourceSubtitle } from "./types.js";
 import { unxz } from "./xz.js";
 
 export const TSUKIHIME_API = "https://api.tsukihime.org/v1";
@@ -209,7 +209,7 @@ export async function dubReleasesListed(request: StremioSubtitleRequest): Promis
 }
 
 /** The episode's releases: by the show's AniDB entry when the lists place the episode, else by the show's name. */
-async function episodeReleases(request: StremioSubtitleRequest, showName: string | undefined): Promise<Release[]> {
+async function episodeReleases(request: StremioSubtitleRequest, showName: string | undefined, map?: SeasonMap): Promise<Release[]> {
   // The ones whose names give another episode go last, so they take a place only when no other release wants it.
   const all = await listedReleases(request);
   if (all?.length) return [...all.filter((r) => !namesAnotherEpisode(r.name, request)), ...all.filter((r) => namesAnotherEpisode(r.name, request))];
@@ -221,7 +221,8 @@ async function episodeReleases(request: StremioSubtitleRequest, showName: string
   const found = await getJson<{ results?: Release[] }>(`/search/torrents?q=${encodeURIComponent(q)}&limit=50`, EPISODE_TTL_S);
   // A search by name also finds another entry of the show (a sequel whose name holds the show's): marked, and after the rest.
   const own = (await entryHere(request).catch(() => undefined))?.id;
-  const named = (found?.results ?? []).filter((r) => isEpisode(r.name, request)).map((r) => (own && r.anime?.id && r.anime.id !== own ? { ...r, elsewhere: true } : r));
+  // Nor is one titled for an entry with no episode in this season this episode's at all (namesAnotherEntry), where the show's season map is at hand.
+  const named = (found?.results ?? []).filter((r) => isEpisode(r.name, request) && !namesAnotherEntry(r.name, request, map)).map((r) => (own && r.anime?.id && r.anime.id !== own ? { ...r, elsewhere: true } : r));
   return [...named.filter((r) => !r.elsewhere), ...named.filter((r) => r.elsewhere)];
 }
 
@@ -388,13 +389,13 @@ const SIGNS_TRACK_LOOK = 2;
  * SIGNS_TRACK_LOOK releases gave no signs track. When none of the episode's own releases has a signs
  * track, the season's releases with the dub beside the original are looked through too (seasonReleases).
  */
-export async function* tsukihimeSigns(request: StremioSubtitleRequest, showName: string | undefined, filename?: string): AsyncGenerator<SignsSource> {
+export async function* tsukihimeSigns(request: StremioSubtitleRequest, showName: string | undefined, filename?: string, map?: SeasonMap): AsyncGenerator<SignsSource> {
   if (request.type !== "series") return;
   const english = (codes: string[] | undefined) => (codes ?? []).some((code) => sameLanguage(code, "en"));
   const from = filename ? videoSource(filename) : undefined;
   const rank = (r: Release) => (from && videoSource(r.name) === from ? 2 : 0) + (english(r.audiolangs) && (r.audiolangs ?? []).length > 1 ? 1 : 0);
   await listsFirst();
-  const releases = (await episodeReleases(request, showName)).filter((r) => english(r.sublangs)).sort((a, b) => Number(Boolean(a.elsewhere)) - Number(Boolean(b.elsewhere)) || rank(b) - rank(a));
+  const releases = (await episodeReleases(request, showName, map)).filter((r) => english(r.sublangs)).sort((a, b) => Number(Boolean(a.elsewhere)) - Number(Boolean(b.elsewhere)) || rank(b) - rank(a));
   const held: SignsSource[] = [];
   let opened = 0;
   let signsTracks = 0;
@@ -425,7 +426,7 @@ export async function* tsukihimeSigns(request: StremioSubtitleRequest, showName:
   yield* through(releases);
   // The season's releases get as many looks as the episode's own had.
   if (!signsTracks) opened = 0;
-  if (!signsTracks) yield* through((await seasonReleases(request, showName)).filter((r) => english(r.sublangs) && !releases.some((had) => had.id === r.id)));
+  if (!signsTracks) yield* through((await seasonReleases(request, showName, map)).filter((r) => english(r.sublangs) && !releases.some((had) => had.id === r.id)));
   yield* held.splice(0);
 }
 
@@ -434,12 +435,12 @@ export async function* tsukihimeSigns(request: StremioSubtitleRequest, showName:
  * show's signs track is often in a release of its whole season alone, which no episode's list holds.
  * One filed under another entry of the show than the episode's is marked, and goes after the rest.
  */
-async function seasonReleases(request: StremioSubtitleRequest, showName: string | undefined): Promise<Release[]> {
+async function seasonReleases(request: StremioSubtitleRequest, showName: string | undefined, map?: SeasonMap): Promise<Release[]> {
   if (!showName || !request.season || !request.episode) return [];
   const words = showName.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
   if (words.length < 2) return [];
   const found = await getJson<{ results?: Release[] }>(`/search/torrents?q=${encodeURIComponent(`${words} Dual Audio S${String(request.season).padStart(2, "0")}`)}&limit=50`, EPISODE_TTL_S);
   const own = (await entryHere(request).catch(() => undefined))?.id;
-  const many = (found?.results ?? []).filter((r) => (r.filecount ?? 0) > 1 && !namesAnotherEpisode(r.name, request)).map((r) => (own && r.anime?.id && r.anime.id !== own ? { ...r, elsewhere: true } : r));
+  const many = (found?.results ?? []).filter((r) => (r.filecount ?? 0) > 1 && !namesAnotherEpisode(r.name, request) && !namesAnotherEntry(r.name, request, map)).map((r) => (own && r.anime?.id && r.anime.id !== own ? { ...r, elsewhere: true } : r));
   return [...many.filter((r) => !r.elsewhere), ...many.filter((r) => r.elsewhere)];
 }

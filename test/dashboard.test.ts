@@ -438,6 +438,12 @@ describe("the settings that were only in .env", () => {
     expect(config.animeTitlesDataset).toBe(true);
     await reset("animeTitlesDataset");
     expect(view("animeTitlesDataset").source).toBe("default");
+    // OpenSubtitles' downloads with the key.
+    expect(view("openSubtitlesApiDownloads")).toMatchObject({ env: "OPENSUBTITLES_API_DOWNLOADS", source: "default", value: true });
+    await refused({ openSubtitlesApiDownloads: "maybe" }, "openSubtitlesApiDownloads");
+    expect((await set({ openSubtitlesApiDownloads: "off" })).status).toBe(200);
+    expect(config.openSubtitlesApiDownloads).toBe(false);
+    await reset("openSubtitlesApiDownloads");
   });
 
   it("set the log files' days and size, and the files follow without a restart", async () => {

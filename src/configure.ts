@@ -246,6 +246,8 @@ function draft(input: ConfigureInput, addons: Addon[], current?: Settings, style
     ...(input.perLanguage !== undefined && input.perLanguage !== 1 ? { perLanguage: input.perLanguage as number } : {}),
     ...(input.keepAss === true ? { keepAss: true } : {}),
     ...(input.dropSounds === true ? { dropSounds: true } : {}),
+    // Kept only when turned off: a link without it takes ads and credits out.
+    ...(input.keepAds === true ? { keepAds: true } : {}),
     ...(input.signs === true ? { signs: true } : {}),
     ...(input.signs === true && input.songFonts === true ? { songFonts: true } : {}),
     ...(input.ownStyle === true ? { ownStyle: true } : {}),

@@ -97,3 +97,24 @@ describe("a signs track's song, its lines cut where another release cut them", (
     expect(songMoves(signs, beside, () => 11_600, crowded, 0.8)).toEqual([]);
   });
 });
+
+describe("karaoke written a syllable an event", () => {
+  // Thirteen syllables of one sung line inside 1.7 s, and far from them three lines of the file that start within 1.3 s.
+  const syllables = Array.from({ length: 13 }, (_, i) => 60_000 + i * 140);
+  const sung = syllables.map((s) => event("ED - Romaji Green", s, s + 120, "{\\pos(10,10)}la"));
+  const three = [89_500, 90_040, 90_830];
+
+  it("isn't placed by two or three lines of the file that cover all its starts at once", () => {
+    const text = script([...sung, ...talk()]);
+    expect(moves(text, [...three, ...SPOKEN.map((s) => s + 11_600)])).toEqual([]);
+  });
+
+  it("still moves a song a line an event with its karaoke over it", () => {
+    const karaoke = SONG.flatMap((s) => Array.from({ length: 8 }, (_, i) => event("OP - Romaji", s + i * 150, s + i * 150 + 140, "{\\pos(10,10)}la")));
+    const text = script([...opening(), ...karaoke, ...talk()]);
+    const found = moves(text, fileStarts());
+    expect(found).toHaveLength(1);
+    expect(found[0].by).toBe(900 - 11_600);
+    expect(found[0].lines).toBe(SONG.length);
+  });
+});

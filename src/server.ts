@@ -1,4 +1,5 @@
 import { createApp } from "./app.js";
+import { recallApiDay } from "./opensubtitlesApi.js";
 import { config } from "./config.js";
 import { startLogFiles } from "./logs.js";
 import { startAnimeLists } from "./animelists.js";
@@ -38,6 +39,7 @@ if (!config.adminPassword || config.adminPassword.length < 8) {
 }
 // Settings changed on the dashboard apply from the start, over .env's.
 loadSettings();
+void recallApiDay();
 if (!addonPasswordSet()) console.warn("The configure page has no password (ADDON_PASSWORD, or the dashboard's settings): anyone who can open /configure can create a configuration (fine behind a proxy login).");
 if (config.allowedAiostreams.length === 0 && !config.ownAiostreams) {
   console.warn("No AIOStreams instance is accepted (ALLOWED_AIOSTREAMS, or the dashboard's settings): nothing will sync.");

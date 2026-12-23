@@ -15,6 +15,7 @@ import { compareRanked, episodeOnScreen, filterAndRankDubtitles } from "./matchi
 import { LATE_ALTERNATES, lateAlternates, noteLateAlternates } from "./lateAlternates.js";
 import { CLOSE_NEAR, CLOSER_AT_ONCE, CLOSER_TRIES, LOOSE_NEAR, closerOf, closerOnceHeard, closerSearch, closerThan, noteWon, wonBefore, type Closer } from "./closer.js";
 import { baseLanguage, filedUnder, forVariant, languageLabel, otherKind } from "./variants.js";
+import { ownTitleOf } from "./animelists.js";
 import { addonSubtitles, OFFICIAL_OPENSUBTITLES, openSubtitles, openSubtitlesByHash, openSubtitlesOwnSearchOn, refOf, subdlSubtitles, withHashMatches, withoutCopies } from "./sources.js";
 import type { SourceKeys } from "./downloads.js";
 import { REGULAR_ENGLISH, configurePathOf, deleteLink, installUrlOf, isPaused, keptLinkSettings, knownLinks, noteLinkToken, openUrl, RAISE_MAX, RAISE_MIN, renameLink, routePath, setPaused, storeSettings, styleFor, type LinkChange, type Profile, type Settings } from "./profile.js";
@@ -40,6 +41,7 @@ import { keptInScreenOrder, readRightToLeft } from "./rtl.js";
 import { decodeSubtitle } from "./text.js";
 import { languageTitle } from "./langcodes.js";
 import { lookOf, toAss, toSrt, withNotice } from "./srt.js";
+import { withoutAds } from "./ads.js";
 import { withoutSounds } from "./clean.js";
 import { tierName, type QualityTier } from "./quality.js";
 import { ADDON_ID, type RankedSubtitle, type SeasonMap, type StremioSubtitleRequest, type SubSourceSubtitle } from "./types.js";
@@ -48,7 +50,7 @@ import { noteViewer, viewerAddress } from "./viewers.js";
 import { appPlaying } from "./aiostreamsJellyfin.js";
 import { jellyfinToken } from "./aiostreamsAccount.js";
 import { TRACK_CHECK } from "./trackcheck.js";
-import { NEAR_MS, speechBeingHeard, animeEpisodeId, animeShowIds, trackCheckUnderWay, hearingUnderWay, hearingEnded, voicedLinesAt, fileFoundIn, readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
+import { NEAR_MS, speechBeingHeard, animeEpisodeId, animeShowIds, trackCheckUnderWay, hearingUnderWay, hearingEnded, mayYetStand, voicedLinesAt, fileFoundIn, readingsRef, listFinishing, embeddedLanguages, holdFileLookup, lookupMissed, completeLanguages, knownNear, holdsFileAtStart, fileDuration, fileHasSubtitles, fileName, hasEnglishVoices, headerUnderWay, resolvePlayback, fileRef, sameFileRef, scopedRef, firstPassSync, outrunsFile, fallsShortOfFile, captionCues, knownSync, speechInHand, startFileHash, storedFileHash, SYNC_VERSION, syncCaptions, syncedByVoices, syncKey, trackMisfit, type SyncResult, notListed } from "./sync.js";
 import { type ActivityDetail, amendActivity, sourceGaveNoAnswer, listedRelease, clearActivity, clearErrors, clearLinkActivity, clearLinkErrors, undoClearActivity, undoClearErrors, undoClearLinkActivity, undoClearLinkErrors, count, downloadsToday, noteActivity, noteError, noteLinkKeys, noteLinkLabel, requestContext, scrub, setLinkLabel, statsView } from "./stats.js";
 import { serveUi, SOURCE_ICONS, webManifest } from "./ui.js";
 import { diagnosticsText } from "./diagnostics.js";
@@ -109,6 +111,8 @@ function downloadUrl(
   if (own && url.pathname.endsWith(".ass")) url.searchParams.set("own", "1");
   // Sound descriptions taken out (Settings.dropSounds), in the link too: switching it is a new link to players.
   if (profile.dropSounds) url.searchParams.set("sounds", "0");
+  // Ads and credits taken out (unless Settings.keepAds), in the link too.
+  if (profile.dropAds) url.searchParams.set("ads", "0");
   // An added addon's subtitle: its own URL, sealed, since it can carry that addon's keys.
   if (subtitle.sealedUrl) url.searchParams.set("src", subtitle.sealedUrl);
   if (lang) url.searchParams.set("lang", lang);
@@ -187,6 +191,12 @@ const CLOSER_LEAVE_MS = 2500;
  * nothing has timed yet. Calibration (a file with no subtitle track, ten spots heard): timed again in 90 ms.
  */
 const UNTIMED_LEAVE_MS = 500;
+/**
+ * How long a special's list waits to learn the title of its own it may have (ownTitleOf): the anime
+ * lists are held in memory, so this answers at once; while they are still being fetched for the first
+ * time, the sources are asked for the special alone.
+ */
+const OWN_TITLE_WAIT_MS = 1000;
 /** How long a list waits for that search: long enough for one whose every try is kept, no longer. */
 const CLOSER_LIST_WAIT_MS = 300;
 /**
@@ -307,6 +317,21 @@ export function syncedWell(result: SyncResult | undefined | "late" | "wait" | "m
  */
 function unlessMisfit(job: Promise<SyncResult | undefined>, key: string, withinMs: number): Promise<SyncResult | undefined | "misfit"> {
   return Promise.race([job, trackMisfit(key, withinMs).then((misfit): Promise<SyncResult | undefined | "misfit"> => (misfit ? Promise.resolve("misfit") : job))]);
+}
+
+/**
+ * Of the subtitles passed over as fitting nothing in the file's track whose windows left a tied
+ * timing (mayYetStand), in list order: the first whose sync ends synced well, each waited for as
+ * long as `wait` allows. Such a timing stands when nothing else times the subtitle, and then the
+ * subtitle is synced by the track like any other, so it comes before the ones tried after it.
+ */
+export async function firstThatStood<T>(passed: Array<{ of: T; job: Promise<SyncResult | undefined> }>, wait?: () => Promise<"wait">): Promise<{ of: T; result: SyncResult } | undefined> {
+  const jobs = passed.map(({ job }) => job.catch(() => undefined));
+  for (const [i, { of }] of passed.entries()) {
+    const result = await Promise.race([jobs[i], ...(wait ? [wait()] : [])]);
+    if (syncedWell(result)) return { of, result };
+  }
+  return undefined;
 }
 
 /** At most this long for the title's runtime when a download needs it (it is usually cached by the list). */
@@ -490,7 +515,7 @@ function playedFile(ref: string, video: string): Pick<ActivityDetail, "file" | "
 }
 
 function keysOf(profile: Profile): SourceKeys {
-  return { subsource: profile.subsourceKey || undefined, subdl: profile.subdlKey, wyzie: profile.wyzieKey };
+  return { subsource: profile.subsourceKey || undefined, subdl: profile.subdlKey, wyzie: profile.wyzieKey, thesubtitledb: Boolean(profile.thesubtitledb) };
 }
 
 function profileOf(res: Response): Profile | undefined {
@@ -852,7 +877,19 @@ function addonRoutes(): express.Router {
       }
       return [];
     };
-    const moviesJob = key ? findCandidateMovies(stremioRequest, key).catch(subsourceFailed) : Promise.resolve([]);
+    // A special that is a film or an OVA with a title of its own (ownTitleOf) is asked for under that
+    // title too: the sites keep a film's subtitles on the film's record, which the show's id and a
+    // special's number never reach. What that gives stands beside the special's own answer.
+    const ownTitle = Promise.race([ownTitleOf(stremioRequest).catch(() => undefined), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), OWN_TITLE_WAIT_MS).unref())]);
+    const underOwnTitle = <T>(ask: (request: StremioSubtitleRequest) => Promise<T[]>, of: StremioSubtitleRequest, same: (a: T, b: T) => boolean): Promise<T[]> =>
+      Promise.all([
+        ask(of),
+        ownTitle.then((imdbId) => (imdbId ? ask({ ...of, type: "movie", id: imdbId, imdbId, season: undefined, episode: undefined, absoluteEpisode: undefined }).catch((): T[] => []) : []))
+      ]).then(([special, own]) => [...own.filter((o) => !special.some((s) => same(s, o))), ...special]);
+    const sameSubtitle = (a: SubSourceSubtitle, b: SubSourceSubtitle) => refOf(a) === refOf(b);
+    const moviesJob = key
+      ? underOwnTitle((request) => findCandidateMovies(request, key), stremioRequest, (a, b) => a.movieId === b.movieId).catch(subsourceFailed)
+      : Promise.resolve([]);
     // The show's seasons by their own titles (an anime's Anime Kitsu entries), looked up beside the
     // searches: names like "Show: Second Arc - 03" are read with it, and SubSource's other records are
     // searched too. A first look-up that isn't back by the deadline leaves this list as it would be
@@ -1016,12 +1053,12 @@ function addonRoutes(): express.Router {
     // there is nothing of Anime Tosho's this list would use, and it waits for none.
     if (headerFile) void hasEnglishVoices(headerFile, Math.max(0, deadline - Date.now())).then((voices) => (voices === false ? captionsHere() : undefined), () => undefined);
     const othersJob = Promise.all([
-      profile.subdlKey ? source(subdlSubtitles(profile.subdlKey, stremioRequest, wanted), "SubDL") : Promise.resolve([]),
+      profile.subdlKey ? source(underOwnTitle((request) => subdlSubtitles(profile.subdlKey as string, request, wanted), stremioRequest, sameSubtitle), "SubDL") : Promise.resolve([]),
       // Wyzie relays OpenSubtitles too: left out of its answer when OpenSubtitles is listed from its own search.
       profile.wyzieKey ? source(wyzieSubtitles(profile.wyzieKey, stremioRequest, wanted, Boolean(profile.opensubtitles) && openSubtitlesOwnSearchOn()), "Wyzie Subs") : Promise.resolve([]),
-      profile.opensubtitles ? source(openSubtitles(asked, wanted, profile.allowMachine), "OpenSubtitles") : Promise.resolve([]),
+      profile.opensubtitles ? source(underOwnTitle((request) => openSubtitles(request, wanted, profile.allowMachine), asked, sameSubtitle), "OpenSubtitles") : Promise.resolve([]),
       profile.subtitlecat ? lastResort(subtitleCatSubtitles(stremioRequest, wanted), "Subtitle Cat") : Promise.resolve([]),
-      profile.thesubtitledb ? source(theSubtitleDbSubtitles(stremioRequest, wanted), "TheSubtitleDB") : Promise.resolve([]),
+      profile.thesubtitledb ? source(underOwnTitle((request) => theSubtitleDbSubtitles(request, wanted), stremioRequest, sameSubtitle), "TheSubtitleDB") : Promise.resolve([]),
       profile.gestdown ? source(gestdownSubtitles(stremioRequest, wanted), "Gestdown") : Promise.resolve([]),
       // Subtitles the operator keeps on this server (kept.ts): a folder read, for every configuration.
       inTime(noted(keptSubtitles(stremioRequest, wanted)), [], "this server's kept subtitles"),
@@ -1804,17 +1841,26 @@ function addonRoutes(): express.Router {
           // on, beside its speech read, so the first that syncs is ready sooner for the download.
           const own = syncOne(track.subtitle, track.season, track.episode, track.code, true);
           if (syncedWell(await unlessMisfit(own, syncKey(refOf(track.subtitle), track.season, track.episode, playing.filename, track.subtitle.pick), BACKGROUND_SYNC_WAIT_MS))) return;
+          // A fallback passed over as fitting nothing in the track whose tied timing stands (mayYetStand)
+          // is the one that syncs, before any after it: the download goes by the same order.
+          const tied: Array<{ of: RankedSubtitle; job: Promise<SyncResult | undefined> }> = [];
+          const does = async (alt?: RankedSubtitle) => {
+            // Its speech read may yet show the track to be off the voices (overTrack): then it stays.
+            if (syncedWell(await own.catch(() => undefined))) return;
+            const first = (await firstThatStood(tied))?.of ?? alt;
+            if (!first) return;
+            console.log(`${who} ${stremioRequest.id}: ${refOf(track.subtitle)} doesn't sync to this file; fallback ${refOf(first)}${first.packEpisode !== undefined ? ` (its pack's episode ${first.packEpisode})` : ""} does`);
+          };
           for (const alt of track.alts) {
             if (!(await listMayFetch(alt))) continue;
             const [s, e] = place(alt);
-            const result = await unlessMisfit(syncOne(alt, s, e, track.code).catch(() => undefined), syncKey(refOf(alt), s, e, playing.filename, alt.pick), BACKGROUND_SYNC_WAIT_MS);
-            if (syncedWell(result)) {
-              // Its speech read may yet show the track to be off the voices (overTrack): then it stays.
-              if (syncedWell(await own.catch(() => undefined))) return;
-              console.log(`${who} ${stremioRequest.id}: ${refOf(track.subtitle)} doesn't sync to this file; fallback ${refOf(alt)}${alt.packEpisode !== undefined ? ` (its pack's episode ${alt.packEpisode})` : ""} does`);
-              return;
-            }
+            const altKey = syncKey(refOf(alt), s, e, playing.filename, alt.pick);
+            const job = syncOne(alt, s, e, track.code).catch(() => undefined);
+            const result = await unlessMisfit(job, altKey, BACKGROUND_SYNC_WAIT_MS);
+            if (syncedWell(result)) return does(alt);
+            if (result === "misfit" && mayYetStand(altKey)) tied.push({ of: alt, job });
           }
+          if (tied.length) await does();
         })().catch(() => undefined);
       }
       for (const { subtitle, season, episode, code } of tracks.filter((t) => synced(t) && !t.alts.length)) {
@@ -2168,6 +2214,15 @@ function addonRoutes(): express.Router {
         let alternates: Promise<Alternate | undefined> | undefined;
         const firstAlternate = () =>
           (alternates ??= (async () => {
+            const waited = () => new Promise<"wait">((resolve) => setTimeout(() => resolve("wait"), Math.max(0, deadline - Date.now())));
+            // An alternate passed over as fitting nothing in the track may have left a tied timing
+            // (mayYetStand): the ones after it are tried at once all the same, but when that timing
+            // stands within the budget it is the alternate, as the list's order has it.
+            const tied: Array<{ of: string; job: Promise<SyncResult | undefined> }> = [];
+            const stood = async (): Promise<Alternate | undefined> => {
+              const first = await firstThatStood(tied, waited);
+              return first && { ref: first.of, result: first.result };
+            };
             for (const [, altRef, altSeason, altEpisode, altPick] of alts) {
               if (Date.now() > deadline) break;
               const s = altSeason ? Number(altSeason) : undefined;
@@ -2178,18 +2233,25 @@ function addonRoutes(): express.Router {
                 // Remembered as the stand-in under the same rule firstFetched keeps: never one that misses the file's length.
                 if (!standIn && !(await missesLength(altFile.file, lang, file))) standIn = { ref: altRef, file: altFile.file };
                 const altKey = syncKey(altRef, s, e, file, p);
-                const altJob = unlessMisfit(syncCaptions(altKey, async () => altFile, aio, vid, type, file, lang), altKey, deadline - Date.now());
-                const altSynced = await Promise.race([altJob, new Promise<"wait">((resolve) => setTimeout(() => resolve("wait"), Math.max(0, deadline - Date.now())))]);
-                if (syncedWell(altSynced)) return { ref: altRef, result: altSynced };
+                const altJob = syncCaptions(altKey, async () => altFile, aio, vid, type, file, lang);
+                const altSynced = await Promise.race([unlessMisfit(altJob, altKey, deadline - Date.now()), waited()]);
+                if (syncedWell(altSynced)) return (await stood()) ?? { ref: altRef, result: altSynced };
+                if (altSynced === "misfit" && mayYetStand(altKey)) tied.push({ of: altRef, job: altJob });
               } catch {}
             }
-            return undefined;
+            return stood();
           })());
         // Captions that fit nothing in the file's own subtitle track have only speech left, which an
         // alternate that fits the track beats (see below): the alternates are tried from that moment,
         // beside the speech read, and one that syncs is sent without waiting for it.
         const alternateWins = trackMisfit(key, deadline - Date.now()).then((misfit) => (misfit ? firstAlternate() : undefined));
-        const won = new Promise<{ alternate: Alternate }>((resolve) => void alternateWins.then((a) => a && resolve({ alternate: a })));
+        // Not over captions whose own tied timing stands (mayYetStand): then they are synced by the track themselves.
+        const won = new Promise<{ alternate: Alternate }>(
+          (resolve) =>
+            void alternateWins.then(async (a) => {
+              if (a && !(mayYetStand(key) && syncedWell(await job.catch(() => undefined)))) resolve({ alternate: a });
+            })
+        );
         const within = (ms: number) => Promise.race([job, won, new Promise<"wait">((resolve) => setTimeout(() => resolve("wait"), Math.max(0, Math.min(ms, deadline - Date.now()))))]);
         const wonBy = (r: unknown): r is { alternate: Alternate } => typeof r === "object" && r !== null && "alternate" in r;
         let synced = await within(SYNC_WAIT_MS);
@@ -2296,9 +2358,11 @@ function addonRoutes(): express.Router {
       const raised = asAss && Number.isInteger(raise) && raise >= RAISE_MIN && raise <= RAISE_MAX ? raise : undefined;
       // Any look this server can draw: a preset's name, or one with a style's own changes on it (lookOf).
       const look = asAss && typeof req.query.look === "string" && lookOf(req.query.look) ? req.query.look : undefined;
-      // Sound descriptions come out of the text sent, after the timing: the sync never sees the difference.
+      // Ads and credits, then sound descriptions, come out of the text sent, after the timing: the sync never sees the difference.
       const decoded = sourceSilent ? SOURCE_SILENT : notThisFile ? NOT_THIS_FILE : decodeSubtitle(await readFile(served), lang);
-      const text = req.query.sounds === "0" && !notThisFile ? withoutSounds(decoded, ext) : decoded;
+      const said = req.query.ads === "0" && !notThisFile && !sourceSilent ? withoutAds(decoded, ext) : decoded;
+      if (said !== decoded) count("downloads.adsRemoved");
+      const text = req.query.sounds === "0" && !notThisFile ? withoutSounds(said, ext) : said;
       // A look's order: the downloaded subtitle's own styling (Keep the subtitle's own styling: `own=1`, or
       // an ASS link with no other reason to be one, which a list made by an older version still holds), then
       // the playing file's own subtitle style (filestyle=1), then the style's look, then the plain look.

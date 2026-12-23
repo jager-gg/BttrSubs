@@ -38,7 +38,8 @@ OpenSubtitles' own API key, one for the whole server. It is free with an account
 
 - With a key, BttrSubs searches OpenSubtitles through its own API, which marks machine and AI translations. A configuration with machine translations off then leaves those out.
 - Without a key, it searches the OpenSubtitles V3+ addon, which doesn't carry that mark.
-- Only searches use the key, and searches have no daily limit. Downloads still go through OpenSubtitles V3+.
+- Searches have no daily limit. Downloads still go through OpenSubtitles V3+; the key downloads a subtitle only when nothing else has its file (see `OPENSUBTITLES_API_DOWNLOADS`).
+- OpenSubtitles removes a key that has downloaded nothing for 60 days. Those last-resort downloads keep it in use.
 - A key set on the dashboard is kept in `settings.json` in the cache folder and used at once. The dashboard says whether a key is set and never shows it.
 
 ### `ANIDB_CLIENT` and `ANIDB_CLIENT_VER`
@@ -48,6 +49,17 @@ A client registered for AniDB's HTTP API (anidb.net, **Add Project**, then an HT
 With both set, an anime that gets no season map from the Anime Kitsu addon gets one from AniDB's titles. A subtitle named for another season is then not taken for the one playing.
 
 BttrSubs asks AniDB at most once every 4 s and 100 times a day, about each anime at most once in 90 days, and not at all for 36 hours after a refusal. It logs every request.
+
+### `OPENSUBTITLES_API_DOWNLOADS`
+
+On unless turned off, and used only with `OPENSUBTITLES_API_KEY` set. When OpenSubtitles V3+ answers a download with an empty file and TheSubtitleDB doesn't hold the same upload, BttrSubs downloads the file from OpenSubtitles' own API with the key.
+
+How many it may download a day is set on the key itself, on OpenSubtitles' API consumers page (edit the key):
+
+- **Allow anonymous downloads** must be ticked, or the key can't download without a login: 5 a day per server address.
+- **Under dev** raises that to 100 a day.
+
+Each answer says how many are left and when the count starts again; the dashboard shows it, and once none are left nothing is asked until then. `off` never downloads with the key.
 
 ### `ANIME_TITLES_DATASET`
 
@@ -74,6 +86,12 @@ Off, a subtitle is sent as SRT, which every player shows, unless a style, Signs 
 Which look a subtitle gets, first to last: its own styling (with this on, when it has some), then the file's style (**Use your file's subtitle style**), then a style's look, then the plain look. A style's height moves any of them up.
 
 A song set syllable by syllable in a font most players don't have is laid out again in one they have (Arial, Trebuchet MS or Georgia, by the font's kind), so its syllables don't run into each other when the player draws its own font.
+
+### Remove ads and credits
+
+On unless turned off. Sites, groups and translators put lines of their own into subtitles: an address to visit, who translated or synced it, a name left on screen for the whole episode. With this on they are taken out of the text sent. What is said is left as it is, and so is the timing.
+
+At the start and end of a subtitle, where such lines are put, any line with a web address, a site's name or credit words goes, and so does a line that only names the subtitle's language. Credit words are known in 34 languages. In between, a line goes only when it is plainly no line of speech, so an address a character reads out stays.
 
 ### Remove sound descriptions
 

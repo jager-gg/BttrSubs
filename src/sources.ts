@@ -5,6 +5,7 @@
  * never into URLs handed out or into logs.
  */
 import { createHash } from "node:crypto";
+import { OPENSUBTITLES_API, rememberFileIds } from "./opensubtitlesApi.js";
 import { readFileSync } from "node:fs";
 import { cacheKey, readJsonCache, writeJsonCache } from "./cache.js";
 import { config } from "./config.js";
@@ -91,7 +92,8 @@ export async function subdlSubtitles(apiKey: string, request: StremioSubtitleReq
     // Each pack's files by name, so one that lacks the episode is known before it is downloaded.
     unpack: "1"
   });
-  if (request.type === "series" && request.season) query.set("season_number", String(request.season));
+  // Season 0 is sent too: without it SubDL answers that episode number of every season.
+  if (request.type === "series" && request.season !== undefined) query.set("season_number", String(request.season));
   if (request.type === "series" && request.episode) query.set("episode_number", String(request.episode));
 
   let items: SubdlItem[] = [];
@@ -215,9 +217,8 @@ async function openSubtitlesV3Plus(request: StremioSubtitleRequest, languages: s
 
 // ---------- OpenSubtitles' own search ----------
 
-const OPENSUBTITLES_API = "https://api.opensubtitles.com/api/v1";
 /** Who asks, as OpenSubtitles requires of every request: the app's name and version. */
-const OPENSUBTITLES_AGENT = `BttrSubs v${(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version}`;
+export const OPENSUBTITLES_AGENT = `BttrSubs v${(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version}`;
 /** Pages of one search read at most: well past what one episode holds in a few languages. */
 const OPENSUBTITLES_API_PAGES = 3;
 
@@ -232,7 +233,7 @@ interface OpenSubtitlesApiItem {
     ai_translated?: boolean | null;
     machine_translated?: boolean | null;
     from_trusted?: boolean | null;
-    files?: Array<{ file_name?: string | null }> | null;
+    files?: Array<{ file_id?: number | null; file_name?: string | null }> | null;
   };
 }
 
@@ -240,9 +241,10 @@ interface OpenSubtitlesApiItem {
  * OpenSubtitles' own search (OPENSUBTITLES_API_KEY, one for the server): every subtitle it holds for the
  * episode in the wanted languages, with its marks for machine and AI translations, which V3+ doesn't
  * carry. Searching has no daily limit. Each subtitle is downloaded through V3+ by its legacy id, as V3+'s
- * own results are, so the API's download quota is never used; one with no legacy id (uploaded to the
- * new site only) can't be, and is left out, as are subtitles for the foreign parts only. Undefined when
- * there is no key or the search fails, so V3+ lists instead.
+ * own results are, so the API's few downloads a day are left for a file nothing else has
+ * (opensubtitlesApi.ts, which is told each upload's file id here); one with no legacy id (uploaded to
+ * the new site only) can't be, and is left out, as are subtitles for the foreign parts only. Undefined
+ * when there is no key or the search fails, so V3+ lists instead.
  */
 async function openSubtitlesOwnSearch(request: StremioSubtitleRequest, languages: string[]): Promise<SubSourceSubtitle[] | undefined> {
   const apiKey = config.openSubtitlesApiKey;
@@ -308,6 +310,10 @@ async function openSubtitlesOwnSearch(request: StremioSubtitleRequest, languages
       episodeTrusted: true
     }];
   });
+  void rememberFileIds(items.flatMap((item): Array<[number, number]> => {
+    const [legacy, file] = [Number(item.attributes?.legacy_subtitle_id), item.attributes?.files?.[0]?.file_id];
+    return legacy && file ? [[legacy, file]] : [];
+  }));
   await writeJsonCache("results", key, out);
   return out;
 }

@@ -90,6 +90,14 @@ describe("SubDL's languages", () => {
     // Not narrowed to the subtitles for the hearing impaired.
     expect(asked.has("hi")).toBe(false);
   });
+
+  it("asks for a special by its season too: season 0, not that episode number of every season", async () => {
+    const { subdlSubtitles } = await import("../src/sources.js");
+    const hits = sites((url) => (url.hostname === "api.subdl.com" ? json({ status: true, subtitles: [] }) : undefined));
+    await subdlSubtitles("sd_key", { type: "series", id: "tt0000958:0:4", imdbId: "tt0000958", season: 0, episode: 4 }, ["English"]);
+    const asked = new URL(hits.find((h) => h.includes("api.subdl.com"))!).searchParams;
+    expect([asked.get("season_number"), asked.get("episode_number")]).toEqual(["0", "4"]);
+  });
 });
 
 describe("Wyzie's results kept for the next search", () => {

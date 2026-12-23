@@ -1112,6 +1112,33 @@ describe("a subtitle whose source gives no answer", () => {
   }, 20000);
 });
 
+describe("ads and credits taken out", () => {
+  it("are left out of what is sent when the track's link asks, and kept otherwise", async () => {
+    const text = ["1", "00:00:01,000 --> 00:00:02,000", "Subtitles from www.example-subs.org", "", "2", "00:00:03,000 --> 00:00:04,000", "Hello there.", "", "3", "00:00:05,000 --> 00:00:06,000", "Bye.", "", "4", "00:00:07,000 --> 00:00:08,000", "Translated by: Someone", ""].join("\n");
+    sites((url) => (url.hostname === "api.subsource.net" && /\/subtitles\/9711\/download$/.test(url.pathname) ? new Response(text) : undefined));
+    const token = seal({ subsource: "sk_ads_download_00012", languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" });
+    const query = new URLSearchParams({ lang: "Arabic", season: "1", episode: "5", type: "series", ads: "0" });
+    const clean = await (await realFetch(`${base}/${token}/download/ss9711/subtitle.srt?${query}`)).text();
+    expect(clean).toContain("Hello there.");
+    expect(clean).toContain("Bye.");
+    for (const gone of ["example-subs", "Translated by"]) expect(clean).not.toContain(gone);
+    // The same times for what is left: the sync's timing is untouched.
+    expect(clean).toContain("00:00:03,000 --> 00:00:04,000");
+    query.delete("ads");
+    const asCame = await (await realFetch(`${base}/${token}/download/ss9711/subtitle.srt?${query}`)).text();
+    expect(asCame).toContain("www.example-subs.org");
+    expect(asCame).toContain("Translated by: Someone");
+  }, 15000);
+
+  it("is in each track's link unless the configuration keeps them, so switching it is a new link to players", async () => {
+    sites((url) => (url.hostname === "api.subdl.com" ? json({ status: true, subtitles: [{ url: "/subtitle/9712-1.zip", language: "AR", release_name: "Show S01E05", season: 1, episode: 5 }] }) : undefined));
+    const on = await list({ subdl: "subdl_ads_key_000018", languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" }, "tt0000794:1:5");
+    expect(new URL(on.subtitles[0].url).searchParams.get("ads")).toBe("0");
+    const kept = await list({ subdl: "subdl_ads_key_000019", languages: ["Arabic"], allowMachine: false, hearingImpaired: "include", keepAds: true }, "tt0000795:1:5");
+    expect(new URL(kept.subtitles[0].url).searchParams.has("ads")).toBe(false);
+  }, 15000);
+});
+
 describe("sound descriptions taken out", () => {
   it("are left out of what is sent when the track's link asks, and kept otherwise", async () => {
     const text = ["1", "00:00:01,000 --> 00:00:02,000", "[door creaks]", "", "2", "00:00:03,000 --> 00:00:04,000", "JOHN: Hello there.", "", "3", "00:00:05,000 --> 00:00:06,000", "(laughs)", "", "4", "00:00:07,000 --> 00:00:08,000", "Bye.", ""].join("\n");
@@ -1136,6 +1163,37 @@ describe("sound descriptions taken out", () => {
     expect(new URL(on.subtitles[0].url).searchParams.get("sounds")).toBe("0");
     const off = await list({ subdl: "subdl_sounds_key_0019", languages: ["Arabic"], allowMachine: false, hearingImpaired: "include" }, "tt0000793:1:5");
     expect(new URL(off.subtitles[0].url).searchParams.has("sounds")).toBe(false);
+  }, 15000);
+});
+
+describe("a special that is a film with a title of its own", () => {
+  it("is asked for under the film's own id too, and lists what that record holds", async () => {
+    const xml = `<anime-list>
+      <anime anidbid="7940" tvdbid="79400" defaulttvdbseason="1"><name>Show</name></anime>
+      <anime anidbid="7941" tvdbid="79400" defaulttvdbseason="0"><name>Show: The Film</name><mapping-list><mapping anidbseason="1" tvdbseason="0">;1-4;</mapping></mapping-list></anime>
+    </anime-list>`;
+    const rows = [
+      { type: "TV", anidb_id: 7940, imdb_id: ["tt0000794"], tvdb_id: 79400 },
+      { type: "Movie", anidb_id: 7941, imdb_id: ["tt0000795"], tvdb_id: 79400 }
+    ];
+    const hits = sites((url) => {
+      if (url.hostname === "raw.githubusercontent.com") return url.pathname.endsWith(".xml") ? new Response(xml) : json(rows);
+      if (url.hostname !== "api.subdl.com") return cinemeta(url);
+      // The show's special has nothing; the film's record has the film's subtitle.
+      const film = url.searchParams.get("type") === "movie" && url.searchParams.get("imdb_id") === "tt0000795";
+      return json({ status: true, subtitles: film ? [{ url: "/subtitle/9703-1.zip", language: "EN", release_name: "Show The Film 2019 1080p BluRay" }] : [] });
+    });
+    const got = await list({ subdl: "subdl_own_title_key_0020", languages: ["English"], allowMachine: false, hearingImpaired: "include" }, "tt0000794:0:4");
+    expect(got.subtitles.map(refOfTrack)).toEqual(["sd9703-1"]);
+    const asked = hits.filter((h) => h.includes("api.subdl.com")).map((h) => new URL(h).searchParams);
+    expect(asked.map((q) => [q.get("type"), q.get("imdb_id"), q.get("season_number"), q.get("episode_number")]).sort()).toEqual([
+      ["movie", "tt0000795", null, null],
+      ["tv", "tt0000794", "0", "4"]
+    ]);
+    // A regular episode of the same show is asked for once, as itself.
+    hits.length = 0;
+    await list({ subdl: "subdl_own_title_key_0021", languages: ["English"], allowMachine: false, hearingImpaired: "include" }, "tt0000794:1:4");
+    expect(hits.filter((h) => h.includes("api.subdl.com")).map((h) => new URL(h).searchParams.get("type"))).toEqual(["tv"]);
   }, 15000);
 });
 
@@ -1309,7 +1367,7 @@ describe("signs & songs and the file's own style", () => {
     await mkdir(path.join(process.cwd(), CACHE, "signs"), { recursive: true });
     await writeFile(
       path.join(process.cwd(), CACHE, "signs", `${cacheKey({ kind: "signs", videoId: "tt0000861:1:5", filename: "Show.S01E05.Labelled.mkv" })}.json`),
-      JSON.stringify({ found: true, at: Date.now(), release: "[Group] Show - 05", signsName: "Signs & Songs", signs: "at1", partner: "at2", events: 1, script: SIGNS, settled: true, timed: 2 })
+      JSON.stringify({ found: true, at: Date.now(), release: "[Group] Show - 05", signsName: "Signs & Songs", signs: "at1", partner: "at2", events: 1, script: SIGNS, settled: true, timed: 4 })
     );
     const after = await list(settings, "tt0000861:1:5", playing("Show.S01E05.Labelled.mkv"));
     expect(labelOf(after, "ss9861")).toContain("Dub · ");
@@ -1351,7 +1409,7 @@ describe("signs & songs and the file's own style", () => {
     const file = "Show.S01E05.Merged.mkv/123456";
     const video = "tt0000853:1:5";
     await mkdir(path.join(process.cwd(), CACHE, "signs"), { recursive: true });
-    await writeFile(path.join(process.cwd(), CACHE, "signs", `${cacheKey({ kind: "signs", videoId: video, filename: file })}.json`), JSON.stringify({ found: true, at: Date.now(), release: "[Group] Show - 05", signsName: "Signs & Songs", events: 1, script: SIGNS, timed: 2 }));
+    await writeFile(path.join(process.cwd(), CACHE, "signs", `${cacheKey({ kind: "signs", videoId: video, filename: file })}.json`), JSON.stringify({ found: true, at: Date.now(), release: "[Group] Show - 05", signsName: "Signs & Songs", events: 1, script: SIGNS, timed: 4 }));
     const token = seal({ subsource: "sk_signs_download_053", languages: ["English"], allowMachine: false, hearingImpaired: "include", signs: true });
     const query = new URLSearchParams({ season: "1", episode: "5", vid: video, type: "series", file, signs: "1" });
     const res = await realFetch(`${base}/${token}/download/ss9855/subtitle.ass?${query}`);
